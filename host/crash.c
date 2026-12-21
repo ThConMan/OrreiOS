@@ -588,7 +588,7 @@ static void report(const char* reason, const char* fault, const Machine* mc)
 #ifdef _WIN32
     emit("(game code passes arguments in rcx, rdx, r8, r9 and xmm0-3, then on the stack; game memory is big-endian)\n");
 #else
-#if COLO_BASE
+#if COLO_WINDOWED
     emit("(game code passes arguments in x0-x7 and v0-v7; a game address x is at %#llx + x, and game memory is big-endian)\n", COLO_BASE);
 #else
     emit("(game code passes arguments in rdi, rsi, rdx, rcx, r8, r9 and xmm0-7; game memory is big-endian)\n");

@@ -10,8 +10,10 @@
  * the game only has it wait under the launcher ({back} goes on with it), and after {over} another start needs the app
  * opened again ({close}; ios/launcher/start.js then starts the game by itself).
  *
- * The games need their memory at fixed places (host/colo.h, COLO_BASE). Those are held from the start, before Node or the
- * web view could be given them, and let go just before a game takes them. */
+ * The games need their memory at fixed places inside a 4 GiB window (host/colo.h, COLO_BASE), which can be anywhere free.
+ * iOS gives different address space on different phones and versions, and on some a random part of it, so the window is
+ * found here, from the start, before Node or the web view could be given the room, and held until the game maps over it
+ * (host/ios.c). */
 #include <sys/utsname.h>
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
@@ -23,6 +25,8 @@
 #include <mach/mach.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stddef.h>
+#include <stdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -38,34 +42,122 @@ static NSString *documents, *data_folder;
 static NSArray* wanted;                      /* the kinds of file the page asked for */
 
 /* ---------------------------------------------------------------- the games' memory */
-#define BASE 0x800000000ull
-static const struct { uint64_t at, size; } places[] = {
-    {BASE - 0x80000000ull, 0x4000000}, {BASE - 0x40000000ull, 0x4000000},   /* mirrors of the console's memory */
-    {BASE, 0x4000000}, {BASE + 0x20000000ull, 0x10000000},                  /* its physical view; the game's own data */
-    {BASE + 0x70000000ull, 0x10000000},                                     /* threads' stacks */
-    {BASE + 0x80000000ull, 0x4000000}, {BASE + 0xC0000000ull, 0x4000000},   /* the memory, and its uncached view */
-    {BASE + 0xCC000000ull, 0x100000}, {BASE + 0xE0000000ull, 0x100000},     /* hardware registers, the locked cache */
-    {BASE + 0x100000000ull, 0x4000000},
+/* The places in the window, from its base (host/ios.c, main.c and os.c map them). Those marked needed have to be free;
+ * the rest the game does without (with a warning in its log), so a window that has them all is looked for first. */
+static const struct { int64_t from; uint64_t size; bool needed; } places[] = {
+    {-0x80000000ll, 0x4000000, false}, {-0x40000000ll, 0x4000000, false},   /* mirrors of the console's memory */
+    {0, 0x4000000, true}, {0x20000000, 0x10000000, true},                    /* its physical view; the game's own data */
+    {0x70000000, 0x10000000, true},                                          /* threads' stacks */
+    {0x80000000ll, 0x4000000, true}, {0xC0000000ll, 0x4000000, false},       /* the memory, and its uncached view */
+    {0xCC000000ll, 0x100000, true}, {0xE0000000ll, 0x100000, true},          /* hardware registers, the locked cache */
+    {0x100000000ll, 0x4000000, false},                                       /* another mirror */
 };
 enum { PLACES = sizeof places / sizeof *places };
-static bool held[PLACES];
 
-static void hold_places(void)
+static bool hold(uint64_t at, uint64_t size)
 {
-    for (int i = 0; i < PLACES; i++) {
-        vm_address_t at = (vm_address_t)places[i].at;
-        held[i] = vm_map(mach_task_self(), &at, (vm_size_t)places[i].size, 0, VM_FLAGS_FIXED, MEMORY_OBJECT_NULL, 0, FALSE,
-                         VM_PROT_NONE, VM_PROT_ALL, VM_INHERIT_NONE) == KERN_SUCCESS;
-    }
+    vm_address_t where = (vm_address_t)at;
+    /* VM_FLAGS_FIXED without VM_FLAGS_OVERWRITE: refused where anything is */
+    return vm_map(mach_task_self(), &where, (vm_size_t)size, 0, VM_FLAGS_FIXED, MEMORY_OBJECT_NULL, 0, FALSE,
+                  VM_PROT_NONE, VM_PROT_ALL, VM_INHERIT_NONE) == KERN_SUCCESS;
 }
 
-static void let_go_of_places(void)
+/* Where the app's address space ends. Not the same on every iPhone: before iOS 27 the room was below 64 GiB; iOS 27
+ * iPhones measured by others end at 0x7180000000, with the room for big reservations just above 0x7000000000. */
+static uint64_t space_top(void)
 {
-    for (int i = 0; i < PLACES; i++) {
-        if (!held[i]) NSLog(@"the memory at %llx was not free", places[i].at);
-        else vm_deallocate(mach_task_self(), (vm_address_t)places[i].at, (vm_size_t)places[i].size);
-        held[i] = false;
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS &&
+        count * sizeof(natural_t) >= offsetof(task_vm_info_data_t, max_address) + sizeof info.max_address && info.max_address > 0x100000000ull)
+        return info.max_address;
+    return 0x1000000000ull;   /* (64 GiB, the most an older iPhone gives) */
+}
+
+/* what the address space looks like from 4 GiB to its end, for the log when no window was found: the free stretches
+ * of 16 MiB or more (plain C: this runs before main has an autorelease pool) */
+static char space_map[4096];
+static void map_address_space(uint64_t top, const char* tried)
+{
+    size_t n = (size_t)snprintf(space_map, sizeof space_map, "the address space ends at %llx; free from 4 GiB up:\n", (unsigned long long)top);
+    vm_address_t at = 0x100000000ull;   /* (mach_vm.h is not for iOS: vm_region_64 is the same on a 64-bit phone) */
+    uint64_t free_from = at;
+    for (int i = 0; i < 100000 && n < sizeof space_map; i++) {
+        vm_size_t size = 0;
+        vm_region_basic_info_data_64_t info;
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        const bool more = vm_region_64(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object) == KERN_SUCCESS;
+        const uint64_t until = more && at < top ? at : top;   /* (the next region, or the end) */
+        if (until > free_from && until - free_from >= 0x1000000ull)
+            n += (size_t)snprintf(space_map + n, sizeof space_map - n, "  %llx-%llx\n", (unsigned long long)free_from, (unsigned long long)until);
+        if (!more || at >= top) break;
+        at += size;
+        free_from = at;
     }
+    if (n < sizeof space_map) snprintf(space_map + n, sizeof space_map - n, "%s", tried);
+}
+
+/* for the launcher's log, once it has one */
+static char window_note[224];
+
+/* A test (a folder "no-mirrors" in the app's folder in Files): the two mirrors below the window are held empty and not
+ * given to the game, as on an iOS 27 iPhone that has no room below 0x7000000000. The game maps nothing there (host/ios.c
+ * view maps only over the app's reservations or where nothing is), so what reaches them stops with a crash report. */
+static bool test_no_mirrors_below(void)
+{
+    const char* home = getenv("HOME");
+    char path[1024];
+    return home && (size_t)snprintf(path, sizeof path, "%s/Documents/no-mirrors", home) < sizeof path && access(path, F_OK) == 0;
+}
+
+/* Find a window and hold its places: ORRE_GAME_BASE and ORRE_GAME_SPANS say what was found (host/ios.c). Every base
+ * that is a multiple of 4 GiB and leaves the window inside the address space is tried, from the top down. */
+static void hold_places(void)
+{
+    const uint64_t top = space_top();
+    const bool no_mirrors_below = test_no_mirrors_below();
+    char tried[1024] = "";
+    size_t tried_n = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        /* from high to low: what Node, the web view and the system take is low */
+        for (uint64_t base = (top - 0xE0100000ull) & ~0xFFFFFFFFull; base >= 0x100000000ull; base -= 0x100000000ull) {
+            bool held[PLACES] = {false}, ok = true;
+            for (int i = 0; i < PLACES && ok; i++) {
+                if (pass == 1 && !places[i].needed) continue;
+                if (base + places[i].from + places[i].size > top) { ok = false; break; }   /* (past the end: never a needed one, by the first base) */
+                held[i] = hold(base + places[i].from, places[i].size);
+                if (!held[i]) {
+                    ok = false;
+                    if (pass == 1 && tried_n < sizeof tried)
+                        tried_n += (size_t)snprintf(tried + tried_n, sizeof tried - tried_n, "%llx: %llx is taken\n", base, base + places[i].from);
+                }
+            }
+            if (ok && pass == 1)   /* the window has what it needs: whichever of the rest are free too */
+                for (int i = 0; i < PLACES; i++)
+                    if (!places[i].needed && base + places[i].from + places[i].size <= top) held[i] = hold(base + places[i].from, places[i].size);
+            if (!ok) {
+                for (int i = 0; i < PLACES; i++) if (held[i]) vm_deallocate(mach_task_self(), (vm_address_t)(base + places[i].from), (vm_size_t)places[i].size);
+                continue;
+            }
+            char at[32], spans[PLACES * 32] = "";
+            size_t n = 0;
+            for (int i = 0; i < PLACES; i++)
+                if (held[i] && !(no_mirrors_below && places[i].from < 0))   /* (the test's stay held, empty) */
+                    n += (size_t)snprintf(spans + n, sizeof spans - n, "%s%llx+%llx", n ? "," : "", base + places[i].from, places[i].size);
+            snprintf(at, sizeof at, "%llx", base);
+            setenv("ORRE_GAME_BASE", at, 1);
+            setenv("ORRE_GAME_SPANS", spans, 1);
+            snprintf(window_note, sizeof window_note, "the game's window: %llx (%s); the address space ends at %llx%s",
+                     (unsigned long long)base, pass ? "the needed places" : "every place", (unsigned long long)top,
+                     no_mirrors_below ? "; TEST (no-mirrors folder): the two mirrors below it are held empty" : "");
+            return;
+        }
+    }
+    unsetenv("ORRE_GAME_BASE");
+    map_address_space(top, tried);
+    setenv("ORRE_GAME_MAP", space_map, 1);
+    snprintf(window_note, sizeof window_note, "no window for the game; the address space ends at %llx", (unsigned long long)top);
 }
 
 /* ---------------------------------------------------------------- Node */
@@ -145,10 +237,18 @@ static void read_screen_way(void)
     NSString* way = [said isKindOfClass:NSDictionary.class] ? said[@"screen"] : nil;
     if ([way isKindOfClass:NSString.class]) screen_way = way;
 }
+/* every window the app has: the launcher's, the game's, a message's (all in the app's one scene) */
+static NSArray<UIWindow*>* app_windows(void)
+{
+    NSMutableArray<UIWindow*>* all = [NSMutableArray new];
+    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes)
+        if ([scene isKindOfClass:UIWindowScene.class]) [all addObjectsFromArray:((UIWindowScene*)scene).windows];
+    return all;
+}
 static void turn_screen(NSString* way)
 {
     screen_way = [way copy];
-    for (UIWindow* each in UIApplication.sharedApplication.windows) [each.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+    for (UIWindow* each in app_windows()) [each.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
     for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         UIWindowSceneGeometryPreferencesIOS* want = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:screen_mask()];
@@ -162,11 +262,13 @@ static void game_safe(int* top, int* bottom)
     static _Atomic int top_now, bottom_now;
     void (^look)(void) = ^{
         UIEdgeInsets room = UIEdgeInsetsZero;
-        for (UIWindow* each in UIApplication.sharedApplication.windows) {
+        CGFloat scale = 0;
+        for (UIWindow* each in app_windows()) {
             if (each.hidden) continue;
             room.top = MAX(room.top, each.safeAreaInsets.top); room.bottom = MAX(room.bottom, each.safeAreaInsets.bottom);
+            scale = MAX(scale, each.screen.nativeScale);
         }
-        const CGFloat scale = UIScreen.mainScreen.nativeScale;
+        if (scale <= 0) scale = UIScreen.mainScreen.nativeScale;
         top_now = (int)(room.top * scale + 0.5); bottom_now = (int)(room.bottom * scale + 0.5);
     };
     if (NSThread.isMainThread) look(); else dispatch_async(dispatch_get_main_queue(), look);
@@ -338,7 +440,7 @@ static void game_over(void)   /* the app is the launcher's from here on */
 - (void)comeBack
 {
     playing = NO;
-    for (UIWindow* each in UIApplication.sharedApplication.windows) if (each != window && each.isKeyWindow) game_window = each;
+    for (UIWindow* each in app_windows()) if (each != window && each.isKeyWindow) game_window = each;
     game_awake = UIApplication.sharedApplication.idleTimerDisabled;
     UIApplication.sharedApplication.idleTimerDisabled = NO;
     UIColor* plum = [UIColor colorWithRed:0x2a / 255.0 green:0x0b / 255.0 blue:0x26 / 255.0 alpha:1];
@@ -395,7 +497,7 @@ static void game_over(void)   /* the app is the launcher's from here on */
     }
     /* its window goes over this one, which then has nothing left to show */
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ window.hidden = YES; });
-    let_go_of_places();
+    /* (the places stay held: the game maps over them, host/ios.c) */
     static const OrreShell shell = {game_tap, game_ended, game_phone, game_launcher, game_over, game_away, game_rest, game_safe};
     exit(run(&shell));   /* (it does not come back: host/ios.c ends the app when the game does) */
 }
@@ -579,6 +681,7 @@ static void start_node(void)
         [[NSURL fileURLWithPath:[data_folder stringByAppendingPathComponent:mods]] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:NULL];
     const int log = open([documents stringByAppendingPathComponent:@"launcher-log.txt"].fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (log >= 0) { dup2(log, STDOUT_FILENO); dup2(log, STDERR_FILENO); close(log); }
+    if (*window_note) fprintf(stderr, "%s\n", window_note);
     signal(SIGPIPE, SIG_IGN);
     after_play = dispatch_semaphore_create(0);
     light_tap = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
@@ -586,18 +689,42 @@ static void start_node(void)
     tick = [UISelectionFeedbackGenerator new];
 
     read_screen_way();
-    launcher = [Launcher new];
-    self.window = window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    launcher = [Launcher new];   /* (its window comes with the app's scene: OrreScene) */
+    return YES;
+}
+- (UIInterfaceOrientationMask)application:(UIApplication*)app supportedInterfaceOrientationsForWindow:(UIWindow*)which { return screen_mask(); }
+@end
+
+/* The app's one scene (Info.plist's UIApplicationSceneManifest). Built with the iOS 27 SDK, an app that has none does
+   not open; and with scenes, iOS no longer tells the app delegate when the app comes and goes: it tells this. */
+@interface OrreScene : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow* window;
+@end
+@implementation OrreScene
+static NSArray<UIWindow*>* parked;   /* the windows of a scene iOS let go of, for the next one */
+- (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session options:(UISceneConnectionOptions*)options
+{
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
+    UIWindowScene* here = (UIWindowScene*)scene;
+    if (window) {   /* (iOS can let a scene in the background go and give the app a new one: its windows move to it) */
+        for (UIWindow* each in parked) each.windowScene = here;
+        parked = nil;
+        self.window = window;
+        return;
+    }
+    self.window = window = [[UIWindow alloc] initWithWindowScene:here];
     window.rootViewController = launcher;
     [window makeKeyAndVisible];
     start_node();
-    return YES;
+}
+- (void)sceneDidDisconnect:(UIScene*)scene
+{
+    if ([scene isKindOfClass:UIWindowScene.class]) parked = [((UIWindowScene*)scene).windows copy];
 }
 /* iOS takes away the port the pages come from while the app is in the background */
-- (void)applicationWillEnterForeground:(UIApplication*)app { if (line_fd >= 0) say(@{@"event": @"active"}); }
-- (void)applicationWillResignActive:(UIApplication*)app { away = true; }
-- (void)applicationDidBecomeActive:(UIApplication*)app { away = false; }
-- (UIInterfaceOrientationMask)application:(UIApplication*)app supportedInterfaceOrientationsForWindow:(UIWindow*)which { return screen_mask(); }
+- (void)sceneWillEnterForeground:(UIScene*)scene { if (line_fd >= 0) say(@{@"event": @"active"}); }
+- (void)sceneWillResignActive:(UIScene*)scene { away = true; }
+- (void)sceneDidBecomeActive:(UIScene*)scene { away = false; }
 @end
 
 int main(int argc, char** argv)

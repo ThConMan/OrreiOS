@@ -69,14 +69,30 @@ typedef u32 gptr;   /* a guest address */
 #define COLO_XD_ARENA_HI (COLO_MEM_END - COLO_XD_PICTURES)
 
 #if defined(__APPLE__) && defined(__aarch64__)
-#define COLO_BASE 0x800000000ull   /* an address an iPhone app can have: iOS 26 refuses 0x7000000000 and up (tools/befix.py has the same) */
+#define COLO_WINDOWED 1                 /* the game's addresses are COLO_BASE | x */
+#define COLO_LINK_BASE 0x800000000ull   /* the base the game is built for (tools/befix.py has the same) */
+#if COLO_IOS
+/* On an iPhone the window is wherever the app found room for it when it opened (ios/app/OrreiOS.m): iOS gives
+ * different address space on different phones, and on some a random part of it. The base is the address of
+ * colo_window, a weak import nobody defines, whose GOT slot host/ios.c fills in before the game starts; the game's
+ * code reads the same slot (tools/ios_objects.py). Nothing may use it before colo_ios_run. */
+#ifdef __cplusplus
+extern "C" char colo_window[] __attribute__((weak_import));   /* (a declaration: extern "C" says extern) */
 #else
+extern char colo_window[] __attribute__((weak_import));
+#endif
+#define COLO_BASE ((u64)(uintptr_t)colo_window)
+#else
+#define COLO_BASE COLO_LINK_BASE
+#endif
+#else
+#define COLO_WINDOWED 0
 #define COLO_BASE 0ull
 #endif
 /* the guest address a host address is, or the address itself outside the window */
 #define COLO_GUEST_OF(a) (COLO_BASE && ((u64)(a) >> 32) == (COLO_BASE >> 32) ? (u64)(u32)(a) : (u64)(a))
 static inline void* G(gptr a) { return a ? (void*)(uintptr_t)(COLO_BASE | a) : NULL; }
-#if COLO_BASE
+#if COLO_WINDOWED
 #ifdef __cplusplus
 extern "C"
 #endif

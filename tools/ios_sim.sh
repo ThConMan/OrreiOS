@@ -30,9 +30,14 @@ cp -R build/launcher-app "$app/orre"
 sed "s/iPhoneOS/iPhoneSimulator/" ios/Info.plist > "$app/Info.plist"; cp ios/icons/*.png "$app/"
 for f in "$app"/Frameworks/*.framework "$app"; do codesign --force --sign - "$f"; done
 
-phone=$(xcrun simctl list devices available -j | python3 -c 'import json,sys
-d = [(r, x["name"], x["udid"]) for r, l in json.load(sys.stdin)["devices"].items() if "iOS" in r for x in l if "iPhone" in x["name"] and "Pro" in x["name"] and "Max" not in x["name"]]
-r, n, u = sorted(d)[-1]; print(n, r.split(".")[-1], file=sys.stderr); print(u)')
+# the iPhone named by ORRE_SIM_PHONE on the newest iOS that has one, else the newest Pro (not a Max)
+phone=$(xcrun simctl list devices available -j | ORRE_SIM_PHONE="${ORRE_SIM_PHONE:-}" python3 -c 'import json,os,sys
+want = os.environ["ORRE_SIM_PHONE"]
+d = [(r, x["name"], x["udid"]) for r, l in json.load(sys.stdin)["devices"].items() if "iOS" in r for x in l if "iPhone" in x["name"]]
+named = [e for e in d if e[1] == want]
+if want and not named: print("no simulated " + want + ": a Pro instead", file=sys.stderr)
+pick = named or [e for e in d if "Pro" in e[1] and "Max" not in e[1]]
+r, n, u = sorted(pick)[-1]; print(n, r.split(".")[-1], file=sys.stderr); print(u)')
 xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b > /dev/null
 xcrun simctl install "$phone" "$app" || exit 1
 data() { xcrun simctl get_app_container "$phone" $id data; }
@@ -63,6 +68,8 @@ tell 2-steps orre:close; sleep 3; running 2-closed; picture 2-g-closed; keep 2
 # opened again, it plays by itself
 start SIMCTL_CHILD_COLO_SHELL_TEST=1; sleep 26; picture 2-h-by-itself; tell 2-steps orre:game; keep 2-again
 start; sleep 12; play 3-play; sleep 4; picture 3-game; sleep 8; running 3; keep 3
+# the test switch (ios/app/OrreiOS.m test_no_mirrors_below): the game gets no mirrors below its window and says so
+mkdir -p "$(data)/Documents/no-mirrors"; start; sleep 12; play 3b-play; sleep 12; keep 3b-no-mirrors; rmdir "$(data)/Documents/no-mirrors"
 rm -f "$(data)/Documents/Stand-in.iso"; rm -rf "$(data)/Documents/colo-port/crashes"
 fi
 mkdir -p "$(data)/Documents"; python3 tools/blank_disc.py "$(data)/Documents/Stand-in XD.iso" GXXE01

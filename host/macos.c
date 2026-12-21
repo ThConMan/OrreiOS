@@ -265,6 +265,11 @@ __asm__(".globl _colo_mem1_phys_reserve\n.zerofill __COLOLOW,__mem1phys,_colo_me
 #endif
 void* colo_mmap_noreplace(void* addr, size_t len, int prot, int flags, int fd, long long off)
 {
+#if COLO_IOS
+    /* over the app's own reservation for the game (host/ios.c): that is what it is for */
+    extern int colo_ios_reserved(u64 at, u64 size);
+    if (colo_ios_reserved((u64)(uintptr_t)addr, len)) return mmap(addr, len, prot, flags | MAP_FIXED, fd, (off_t)off);
+#endif
     /* without MAP_FIXED the address is a hint the kernel takes when the range is free */
     void* p = mmap(addr, len, prot, flags & ~MAP_FIXED, fd, (off_t)off);
     if (p == MAP_FAILED) return MAP_FAILED;

@@ -199,6 +199,12 @@ typedef int kern_return_t; typedef unsigned mach_port_t, vm_map_t, natural_t, ma
 #define KERN_SUCCESS 0
 #define VM_FLAGS_FIXED 0
 #define VM_FLAGS_ANYWHERE 1
+#define VM_FLAGS_OVERWRITE 0x4000
+#define VM_PROT_NONE 0
+#define VM_PROT_READ 1
+#define VM_PROT_WRITE 2
+#define VM_PROT_EXECUTE 4
+#define VM_PROT_COPY 0x10
 #define VM_INHERIT_NONE 2u
 extern mach_port_t mach_task_self_;
 #define mach_task_self() mach_task_self_
@@ -206,7 +212,16 @@ typedef struct { vm_prot_t protection, max_protection; vm_inherit_t inheritance;
 #define VM_REGION_SUBMAP_INFO_COUNT_64 19
 kern_return_t vm_allocate(vm_map_t, vm_address_t*, vm_size_t, int), vm_deallocate(vm_map_t, vm_address_t, vm_size_t), vm_remap(vm_map_t, vm_address_t*, vm_size_t, vm_address_t, int, vm_map_t, vm_address_t, boolean_t, vm_prot_t*, vm_prot_t*, vm_inherit_t), vm_read_overwrite(vm_map_t, vm_address_t, vm_size_t, vm_address_t, vm_size_t*), vm_region_recurse_64(vm_map_t, vm_address_t*, vm_size_t*, natural_t*, vm_region_recurse_info_t, mach_msg_type_number_t*);
 char* mach_error_string(kern_return_t);
-typedef natural_t* task_info_t; typedef struct { uint64_t virtual_size, rest[16], phys_footprint, more[20]; } task_vm_info_data_t; kern_return_t task_info(mach_port_t, natural_t, task_info_t, mach_msg_type_number_t*);
+#define MACH_PORT_NULL 0u
+typedef int* vm_region_info_t; typedef int vm_behavior_t;
+#pragma pack(push, 4)
+typedef struct { vm_prot_t protection, max_protection; vm_inherit_t inheritance; boolean_t shared, reserved; unsigned long long offset; vm_behavior_t behavior; unsigned short user_wired_count; } vm_region_basic_info_data_64_t;
+#pragma pack(pop)
+#define VM_REGION_BASIC_INFO_64 9
+#define VM_REGION_BASIC_INFO_COUNT_64 ((mach_msg_type_number_t)(sizeof(vm_region_basic_info_data_64_t) / sizeof(int)))
+kern_return_t vm_protect(vm_map_t, vm_address_t, vm_size_t, boolean_t, vm_prot_t);
+kern_return_t vm_region_64(vm_map_t, vm_address_t*, vm_size_t*, int, vm_region_info_t, mach_msg_type_number_t*, mach_port_t*);
+typedef natural_t* task_info_t; typedef struct { uint64_t virtual_size; int region_count, page_size; uint64_t resident_size, rest[15], phys_footprint, min_address, max_address, more[18]; } task_vm_info_data_t; kern_return_t task_info(mach_port_t, natural_t, task_info_t, mach_msg_type_number_t*);
 #define TASK_VM_INFO 22
 #define TASK_VM_INFO_COUNT ((mach_msg_type_number_t)(sizeof(task_vm_info_data_t) / sizeof(natural_t)))
 #ifndef FALSE
@@ -214,6 +229,7 @@ typedef natural_t* task_info_t; typedef struct { uint64_t virtual_size, rest[16]
 #define TRUE 1
 #endif
 ''' + ''.join('#define VM_MEMORY_%s %d\n' % e for e in [('MALLOC', 1), ('MALLOC_SMALL', 2), ('MALLOC_LARGE', 3), ('MALLOC_HUGE', 4), ('MALLOC_TINY', 7), ('MALLOC_NANO', 11), ('IOKIT', 21), ('STACK', 30), ('LAYERKIT', 51), ('COREGRAPHICS', 42), ('IOACCELERATOR', 100), ('IOSURFACE', 91), ('ROSETTA', 230)]),
+'sys/utsname.h': 'struct utsname { char sysname[256], nodename[256], release[256], version[256], machine[256]; };\nint uname(struct utsname*);',
 'sys/resource.h': '#include <sys/types.h>\n#include <sys/time.h>\nstruct rusage { struct timeval ru_utime, ru_stime; long ru_rest[14]; }; enum { RUSAGE_SELF = 0 }; int getrusage(int, struct rusage*);',
 'mach/mach_vm.h': '#error mach_vm.h unsupported.',   # as in the iPhone SDK
 'mach/mach_time.h': '#include <sys/types.h>\ntypedef struct { uint32_t numer, denom; } mach_timebase_info_data_t; uint64_t mach_absolute_time(void); int mach_timebase_info(mach_timebase_info_data_t*);',

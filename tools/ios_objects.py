@@ -43,6 +43,42 @@ ALIAS = re.compile(r'^@(%s) = .*\balias ' % NAME)
 KEPT_LINKAGE = re.compile(r'\b(private|internal|unnamed_addr|local_unnamed_addr|dso_local|comdat(?:\(\$[^)]*\))?)\s*')
 
 
+# The game's window is wherever the app found room for it (ios/app/OrreiOS.m), not at BASE: iOS hands out
+# different address space on different phones and versions, and on some a random part of it. So the code names
+# every address in the window as `colo_window` xor its place in the window. colo_window is a weak import nobody
+# defines: its GOT slot, which host/ios.c fills in with the base before the game starts. The base is a multiple of
+# 4 GiB, so the xor is the sum. (An add or a getelementptr would let the optimiser reason from one object with
+# offsets, and the window has several views of the same memory: it dropped a store to MEM1 before a load from its
+# uncached view. Through xor the address is opaque to it, as the constant was.)
+WINDOW = 1 << 32
+WINDOW_DECL = '%colo.window = type opaque\n@colo_window = extern_weak global %colo.window'
+WINDOW_LITERAL = re.compile(r'(?<![\w.$%@"#-])(\d{11})(?![\w.$"])')
+WINDOW_IN = re.compile(r'(inttoptr \(i64 |\bor i64 %[-\w.$]+, )$')
+
+
+def in_window(n): return BASE <= n < BASE + WINDOW
+
+
+def window_offsets(line):
+    """a fixup's slot and target with only their place in the window: host/main.c rebases the slot and keeps the
+    target's low word, and a plain number needs no binding"""
+    return WINDOW_LITERAL.sub(lambda m: str(int(m[1]) - BASE) if in_window(int(m[1])) else m[0], line)
+
+
+def window_relative(line, where):
+    """the line with each address in the window made relative to colo_window; anything else in the window is an error"""
+    def one(m):
+        n = int(m[1])
+        if not in_window(n): return m[0]
+        how = WINDOW_IN.search(line[:m.start()])
+        if not how: raise SystemExit('ios_objects.py: %s: an address in the window where it cannot be rebased: %s' % (where, line.strip()[:300]))
+        if n == BASE:
+            if how[1].startswith('inttoptr'): raise SystemExit('ios_objects.py: %s: the window\'s own base as a pointer: %s' % (where, line.strip()[:300]))
+            return 'ptrtoint (ptr @colo_window to i64)'
+        return 'xor (i64 ptrtoint (ptr @colo_window to i64), i64 %d)' % (n - BASE)
+    return WINDOW_LITERAL.sub(one, line)
+
+
 FUNCTION = re.compile(r'^(define|declare) [^@]*@(%s)\(' % NAME)
 LOCAL = re.compile(r'^define (?:internal|private)\b')
 OVERRIDABLE = re.compile(r'^define (?:internal|private|weak|weak_odr|linkonce|linkonce_odr)\b')
@@ -140,7 +176,7 @@ class Unit:
                 m = FIXUP_TARGET.search(line)
                 target = m and self.alias_of.get(bare(m[1]), bare(m[1]))
                 if target in names: line = line[:m.start(1) - 1] + 'inttoptr (i64 %d to ptr)' % number[names[target]] + line[m.end(1):]
-                line = self.place(line, address).replace('"colo_fixups"', '"__DATA,__colo_fixups"')
+                line = window_offsets(self.place(line, address)).replace('"colo_fixups"', '"__DATA,__colo_fixups"')
                 line = '@' + line.split('@', 1)[1]
             elif CTOR.match(line): continue   # (fns.c lists them)
             elif line.startswith('@llvm.used') and self.ctors:
@@ -160,9 +196,13 @@ class Unit:
                 if name in self.shared: line = LOCAL.sub('define hidden', line)
                 line = renamed(line)
                 line = re.sub(r' comdat(?:\(\$[^)]*\))?', '', line).replace(' section ".text.startup"', '')
-            elif line.startswith(' '): line = renamed(self.place(line, address))
+            elif line.startswith(' '): line = window_relative(renamed(self.place(line, address)), self.rel)
             out.append(line)
-        return '\n'.join(out) + '\n'
+        text = '\n'.join(out) + '\n'
+        if '@colo_window' in text: text += WINDOW_DECL + '\n'
+        left = [m[1] for m in WINDOW_LITERAL.finditer(text) if in_window(int(m[1]))]
+        if left: raise SystemExit('ios_objects.py: %s: addresses in the window left as numbers: %s' % (self.rel, ', '.join(left[:5])))
+        return text
 
 
 def main():

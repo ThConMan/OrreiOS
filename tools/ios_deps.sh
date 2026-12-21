@@ -17,6 +17,7 @@ if [ ! -d "$W/sdl-source" ]; then
     git clone -q --depth 1 --branch "$SDL_TAG" https://github.com/libsdl-org/SDL.git "$W/sdl-source" || exit 1
     [ "$(git -C "$W/sdl-source" rev-parse HEAD)" = "$SDL_COMMIT" ] || { echo "SDL's $SDL_TAG is not the commit expected" >&2; rm -rf "$W/sdl-source"; exit 1; }
 fi
+python3 "$P/tools/sdl_scenes.py" "$W/sdl-source" || exit 1   # (the app uses scenes: the iOS 27 SDK requires them)
 rm -rf "$D/include/SDL2"
 cp -R "$W/sdl-source/include" "$D/include/SDL2"   # what the rest needs to compile, even if SDL does not
 

@@ -116,7 +116,7 @@ def finish(results):
 def check_base():
     """every copy of the game's base address is the same one"""
     copies = {}
-    for path, name in (('host/colo.h', r'#define (COLO_BASE)'), ('ext/port_headers/port_include/dolphin/types.h', r'#define (PORT_GAME_LO|PORT_GAME_HI)'),
+    for path, name in (('host/colo.h', r'#define (COLO_LINK_BASE)'), ('ext/port_headers/port_include/dolphin/types.h', r'#define (PORT_GAME_LO|PORT_GAME_HI)'),
                        ('tools/befix.py', r'(COLO_BASE) ='), ('tools/link_macos.py', r'(BASE) =')):
         for m in re.finditer('^ *' + name + r' +(0x[0-9a-fA-F]+)', open(P + '/' + path, encoding='utf-8').read(), re.M): copies[path + ' ' + m[1]] = int(m[2], 16)
     if len(copies) != 5 or len(set(copies.values())) != 1: raise SystemExit('the base address differs: ' + ', '.join('%s %#x' % c for c in copies.items()))
@@ -171,7 +171,7 @@ def check(launcher):
     exe = OUT + '/link-check'
     open(rsp, 'w').write('\n'.join('"%s"' % o for o in host + generated + game_objects + libs))
     env = dict(os.environ, PATH=ios_objects.BIN + os.pathsep + os.environ['PATH'])
-    r = subprocess.run([lld, '-arch', 'arm64', '-platform_version', 'ios', MIN, MIN, '-dylib', '-exported_symbol', '_colo_ios_run', '-install_name', '@rpath/check', '-o', exe, '-dead_strip', '-map', OUT + '/link.map', '--error-limit=0', '@' + rsp],
+    r = subprocess.run([lld, '-arch', 'arm64', '-platform_version', 'ios', MIN, MIN, '-dylib', '-exported_symbol', '_colo_ios_run', '-U', '_colo_window', '-install_name', '@rpath/check', '-o', exe, '-dead_strip', '-map', OUT + '/link.map', '--error-limit=0', '@' + rsp],
                        capture_output=True, text=True, errors='replace', env=env)
     said = [l for l in r.stderr.splitlines() if re.search(r'(error|warning):', l)]
     for l in said[:80]: print(l)
@@ -179,9 +179,31 @@ def check(launcher):
     # the linker says nothing of what only unused code needs, and code that only C++ calls (not compiled here) looks unused
     have = {n[1:] for n in names(tool + 'llvm-nm', game_objects + host + generated, '-U')}
     lost = sorted(n for n in {n[1:] for n in names(tool + 'llvm-nm', host + generated, '-u')} - have - set().union(*trusted.values())
-                  if not n.startswith(('SDL_', 'ection$', '_mh_')) and n not in THP)   # (the linker makes the last two)
+                  if not n.startswith(('SDL_', 'ection$', '_mh_')) and n not in THP and n != 'colo_window')   # (the linker makes the two; host/ios.c fills colo_window's slot)
     if lost: raise SystemExit('nothing defines these, which host/ needs: ' + ' '.join(lost))
+    window_check(exe, tool, host + generated + game_objects)
     print('linked %s: %.1f MB, from %d game and %d host objects' % (exe, os.path.getsize(exe) / 1e6, len(game_objects), len(host) + len(generated)))
+
+
+def window_check(exe, tool, objects):
+    """the game's base is read only through colo_window's GOT slot, which host/ios.c fills in when the game starts:
+    a reference anywhere else (data, or a static initialiser) would have the slot's value at load, 0. And the slot
+    is one, a weak import nobody defines"""
+    bad = []
+    for i in range(0, len(objects), 200):
+        out = subprocess.run([tool + 'llvm-objdump', '--macho', '-r'] + objects[i:i + 200], capture_output=True, text=True, errors='replace').stdout
+        current = section = None
+        for line in out.splitlines():
+            if line.endswith(':') and not line.startswith(' '): current = line[:-1]
+            m = re.match(r'^Relocation information \((\S+)\)', line)
+            if m: section = m[1]
+            if '_colo_window' in line and 'GOT' not in line.split('_colo_window')[0]:   # (GOTLDP, GOTLDPOF: the slot's page and place)
+                bad.append('%s %s: %s' % (os.path.basename(current or '?'), section, ' '.join(line.split())))
+    if bad: raise SystemExit('colo_window used other than through its GOT slot:\n  ' + '\n  '.join(bad[:20]))
+    info = subprocess.run([tool + 'llvm-objdump', '--macho', '--dyld-info', exe], capture_output=True, text=True, errors='replace').stdout
+    binds = [l for l in info.splitlines() if '_colo_window' in l]
+    if len(binds) != 1 or '__got' not in binds[0] or 'weak import' not in binds[0]: raise SystemExit('colo_window is not one weak GOT import: ' + '; '.join(binds))
+    print('colo_window: one weak GOT import, used only through it (%d objects)' % len(objects))
 
 
 def for_simulator(o):
@@ -236,7 +258,7 @@ def app(launcher, deps, out):
     frameworks = ['UIKit', 'Foundation', 'CoreFoundation', 'CoreGraphics', 'QuartzCore', 'Metal', 'GameController', 'CoreHaptics', 'CoreMotion', 'AVFoundation',
                   'AudioToolbox', 'CoreAudio', 'CoreBluetooth', 'OpenGLES', 'CoreVideo']
     name = os.path.basename(out)
-    print(run(cxx + ['-dynamiclib', '-install_name', '@rpath/%s.framework/%s' % (name, name), '-Wl,-exported_symbol,_colo_ios_run', '-o', out, '-dead_strip', '-Wl,-map,' + OUT + '/app.map', '@' + rsp] + [a for f in frameworks for a in ('-framework', f)] + ['-liconv'], 'the link'))
+    print(run(cxx + ['-dynamiclib', '-install_name', '@rpath/%s.framework/%s' % (name, name), '-Wl,-exported_symbol,_colo_ios_run', '-Wl,-U,_colo_window', '-o', out, '-dead_strip', '-Wl,-map,' + OUT + '/app.map', '@' + rsp] + [a for f in frameworks for a in ('-framework', f)] + ['-liconv'], 'the link'))
     print('linked', out)
 
 

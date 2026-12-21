@@ -6,12 +6,13 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27   # (the standard Mac with Xcode 27: an app built with the iOS 27 SDK gets the newest iPhones' whole screen)
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcrun --sdk iphoneos --show-sdk-version   # (the newest Xcode that is not a test one)
       - run: brew list ninja >/dev/null 2>&1 || brew install ninja
       - name: Get the game's compiled code
         env:

@@ -48,7 +48,8 @@ cp ios/Info.plist ios/icons/*.png "$app/"
 strip -x "$app/OrreiOS"
 strip -x "$app/Frameworks/NodeMobile.framework/NodeMobile"   # (a chat takes 30 MB)
 for f in "$app"/Frameworks/*.framework; do codesign --force --sign - "$f"; done
-codesign --force --sign - "$app"
+codesign --force --sign - --entitlements ios/OrreiOS.entitlements "$app"
+codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p - || { echo "the app has no entitlements" >&2; exit 1; }
 (cd build/ios && zip -9qr OrreiOS-unsigned.ipa Payload)
 du -sh "$app"/* "$app"/Frameworks/*
 ls -l build/ios/OrreiOS-unsigned.ipa

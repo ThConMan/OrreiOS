@@ -111,7 +111,12 @@ uint64_t hashBytes(const void* data, size_t n, uint64_t seed) {
 // Default window: MEM1 mapped at the GameCube's own cached base, which is what
 // the unmodified OSCachedToPhysical macro (addr - 0x80000000) assumes (on
 // native arm64 macOS, PORT_GAME_HI above it, as the game sees it).
-static uint8_t* s_memBase = reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(PORT_GAME_HI + 0x80000000u));
+// (Set when first used, not when the library loads: on an iPhone PORT_GAME_HI is only known once the game starts.)
+static uint8_t* s_memBaseSet = nullptr;
+static inline uint8_t* memBase() {
+    return s_memBaseSet ? s_memBaseSet : reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(PORT_GAME_HI + 0x80000000u));
+}
+#define s_memBase memBase()
 // 32 MiB: everything the port maps (XD's 48 where the system has room: host/main.c sets it). Colosseum's OS heap
 // reaches past MEM1's 24 MiB (host/colo.h COLO_REL_BASE), and a display list there would be skipped as outside game
 // memory.
@@ -1552,7 +1557,7 @@ unsigned int GXPC_FifoTakeWraps(void) {
 }
 
 void GXPC_SetMemoryWindow(void* base, uint32_t size) {
-    s_memBase = static_cast<uint8_t*>(base);
+    s_memBaseSet = static_cast<uint8_t*>(base);
     s_memSize = size;
 }
 

@@ -42,7 +42,7 @@ extern const CGPoint CGPointZero;
 @protocol NSFastEnumeration - (NSUInteger)countByEnumeratingWithState:(void*)s objects:(id _Nullable __unsafe_unretained[_Nonnull])b count:(NSUInteger)n; @end
 @interface NSArray<__covariant T> : NSObject <NSFastEnumeration, NSCopying> @property (readonly) NSUInteger count; @property (readonly, nullable) T firstObject;
 + (instancetype)arrayWithObjects:(const T _Nonnull[_Nullable])o count:(NSUInteger)n; - (T)objectAtIndexedSubscript:(NSUInteger)i; - (BOOL)containsObject:(T)o; - (NSString*)componentsJoinedByString:(NSString*)s; @end
-@interface NSMutableArray<T> : NSArray<T> + (instancetype)array; - (void)addObject:(T)o; @end
+@interface NSMutableArray<T> : NSArray<T> + (instancetype)array; - (void)addObject:(T)o; - (void)addObjectsFromArray:(NSArray<T>*)a; @end
 @interface NSDictionary<__covariant K, __covariant V> : NSObject <NSFastEnumeration, NSCopying> + (instancetype)dictionaryWithObjects:(const V _Nonnull[_Nullable])o forKeys:(const K <NSCopying> _Nonnull[_Nullable])k count:(NSUInteger)n; - (nullable V)objectForKeyedSubscript:(K)k; @end
 @interface NSMutableDictionary<K, V> : NSDictionary<K, V> - (void)setObject:(nullable V)o forKeyedSubscript:(K <NSCopying>)k; @end
 @interface NSData : NSObject + (nullable instancetype)dataWithContentsOfFile:(NSString*)path; @property (readonly) NSUInteger length; @property (readonly) const void* bytes; - (NSData*)subdataWithRange:(NSRange)r; @end
@@ -55,7 +55,7 @@ typedef NSString* NSURLResourceKey; extern NSURLResourceKey const NSURLIsExclude
 enum { NSURLErrorCancelled = -999 };
 @interface NSUUID : NSObject + (instancetype)UUID; @property (readonly) NSString* UUIDString; @end
 @interface NSJSONSerialization : NSObject + (nullable NSData*)dataWithJSONObject:(id)o options:(NSUInteger)n error:(NSError* _Nullable* _Nullable)e; + (nullable id)JSONObjectWithData:(NSData*)d options:(NSUInteger)n error:(NSError* _Nullable* _Nullable)e; @end
-@interface NSBundle : NSObject @property (class, readonly) NSBundle* mainBundle; @property (readonly, nullable) NSString *resourcePath, *privateFrameworksPath; - (nullable NSString*)pathForResource:(nullable NSString*)n ofType:(nullable NSString*)t; @end
+@interface NSBundle : NSObject @property (class, readonly) NSBundle* mainBundle; @property (readonly, nullable) NSString *resourcePath, *privateFrameworksPath; - (nullable NSString*)pathForResource:(nullable NSString*)n ofType:(nullable NSString*)t; - (nullable id)objectForInfoDictionaryKey:(NSString*)key; @end
 @interface NSFileManager : NSObject @property (class, readonly) NSFileManager* defaultManager; - (BOOL)fileExistsAtPath:(NSString*)p; - (BOOL)removeItemAtURL:(NSURL*)u error:(NSError* _Nullable* _Nullable)e;
 - (BOOL)moveItemAtURL:(NSURL*)a toURL:(NSURL*)b error:(NSError* _Nullable* _Nullable)e; - (BOOL)createDirectoryAtPath:(NSString*)p withIntermediateDirectories:(BOOL)y attributes:(nullable NSDictionary*)a error:(NSError* _Nullable* _Nullable)e; @end
 typedef NSString* NSNotificationName;
@@ -73,10 +73,15 @@ typedef NSUInteger UIViewAutoresizing; enum { UIViewAutoresizingFlexibleWidth = 
 @interface UIFont : NSObject + (UIFont*)systemFontOfSize:(CGFloat)s; @end
 @interface UIImage : NSObject + (nullable UIImage*)imageWithContentsOfFile:(NSString*)p; @end
 @interface UIResponder : NSObject @end
+@class UIWindow, UIScreen;
 @interface UIScene : UIResponder @end
+@interface UISceneSession : NSObject @end
+@interface UISceneConnectionOptions : NSObject @end
+@protocol UISceneDelegate <NSObject> @optional - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session options:(UISceneConnectionOptions*)connectionOptions; - (void)sceneDidDisconnect:(UIScene*)scene; - (void)sceneDidBecomeActive:(UIScene*)scene; - (void)sceneWillResignActive:(UIScene*)scene; - (void)sceneWillEnterForeground:(UIScene*)scene; - (void)sceneDidEnterBackground:(UIScene*)scene; @end
+@protocol UIWindowSceneDelegate <UISceneDelegate> @optional @property (nullable, nonatomic, strong) UIWindow* window; @end
 @interface UIWindowSceneGeometryPreferences : NSObject @end
 @interface UIWindowSceneGeometryPreferencesIOS : UIWindowSceneGeometryPreferences - (instancetype)initWithInterfaceOrientations:(UIInterfaceOrientationMask)m; @end
-@interface UIWindowScene : UIScene - (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)p errorHandler:(nullable void (^)(NSError* error))h; @end
+@interface UIWindowScene : UIScene @property (readonly) NSArray<UIWindow*>* windows; - (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)p errorHandler:(nullable void (^)(NSError* error))h; @end
 @interface NSSet<__covariant T> : NSObject <NSFastEnumeration> @property (readonly) NSUInteger count; @end
 @interface UIView : UIResponder @property (readonly) UIEdgeInsets safeAreaInsets; @property CGRect frame, bounds; @property CGPoint center; @property CGFloat alpha; @property (getter=isHidden) BOOL hidden; @property (getter=isOpaque) BOOL opaque; @property BOOL userInteractionEnabled; @property (nullable, copy) UIColor* backgroundColor; @property UIViewAutoresizing autoresizingMask; @property NSInteger contentMode;
 - (void)addSubview:(UIView*)v; - (void)insertSubview:(UIView*)v atIndex:(NSInteger)i; - (void)removeFromSuperview; + (void)animateWithDuration:(NSTimeInterval)t animations:(void (^)(void))a; + (void)animateWithDuration:(NSTimeInterval)t animations:(void (^)(void))a completion:(void (^ _Nullable)(BOOL finished))c; + (void)animateWithDuration:(NSTimeInterval)t delay:(NSTimeInterval)d options:(NSUInteger)o animations:(void (^)(void))a completion:(void (^ _Nullable)(BOOL finished))c; @end
@@ -88,7 +93,7 @@ enum { UIViewContentModeScaleAspectFit = 1, UIActivityIndicatorViewStyleMedium =
 enum { UIScrollViewContentInsetAdjustmentNever = 2 };
 @interface UIViewController : UIResponder - (void)setNeedsUpdateOfSupportedInterfaceOrientations; @property (null_resettable) UIView* view; - (void)viewDidLoad; - (void)viewDidLayoutSubviews; @property (nullable, readonly) UIViewController* presentedViewController; - (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^ _Nullable)(void))c; - (void)presentViewController:(UIViewController*)v animated:(BOOL)a completion:(void (^ _Nullable)(void))c; @end
 @interface UIScreen : NSObject @property (class, readonly) UIScreen* mainScreen; @property (readonly) CGFloat nativeScale; @property (readonly) CGRect bounds; @end
-@interface UIWindow : UIView - (instancetype)initWithFrame:(CGRect)f; @property (nullable) UIViewController* rootViewController; @property CGFloat windowLevel; @property (readonly, getter=isKeyWindow) BOOL keyWindow; - (void)makeKeyAndVisible; - (void)makeKeyWindow; @end
+@interface UIWindow : UIView - (instancetype)initWithFrame:(CGRect)f; - (instancetype)initWithWindowScene:(UIWindowScene*)s; @property (nullable, weak) UIWindowScene* windowScene; @property (strong) UIScreen* screen; @property (nullable) UIViewController* rootViewController; @property CGFloat windowLevel; @property (readonly, getter=isKeyWindow) BOOL keyWindow; - (void)makeKeyAndVisible; - (void)makeKeyWindow; @end
 extern const CGFloat UIWindowLevelNormal; extern NSString* const UITrackingRunLoopMode;
 typedef const struct __CFString* CFStringRef; extern const CFStringRef kCFRunLoopDefaultMode; int CFRunLoopRunInMode(CFStringRef m, double s, unsigned char r); SEL NSSelectorFromString(NSString* s);
 @interface UIApplication : UIResponder @property (readonly) NSSet<UIScene*>* connectedScenes; @property (class, readonly) UIApplication* sharedApplication; @property (readonly) NSArray<UIWindow*>* windows; @property (getter=isIdleTimerDisabled) BOOL idleTimerDisabled; - (void)openURL:(NSURL*)u options:(NSDictionary*)o completionHandler:(void (^ _Nullable)(BOOL ok))c; @end
@@ -96,7 +101,7 @@ typedef const struct __CFString* CFStringRef; extern const CFStringRef kCFRunLoo
 int UIApplicationMain(int c, char* _Nullable* _Nonnull v, NSString* _Nullable p, NSString* _Nullable d);
 @interface UIPasteboard : NSObject @property (class, readonly) UIPasteboard* generalPasteboard; @property (nullable, copy) NSString* string; @end
 enum { UIUserInterfaceIdiomPad = 1 };
-@interface UIDevice : NSObject @property (readonly) NSInteger userInterfaceIdiom; @property (class, readonly) UIDevice* currentDevice; @property (getter=isBatteryMonitoringEnabled) BOOL batteryMonitoringEnabled; @property (readonly) float batteryLevel; @end
+@interface UIDevice : NSObject @property (readonly) NSInteger userInterfaceIdiom; @property (class, readonly) UIDevice* currentDevice; @property (getter=isBatteryMonitoringEnabled) BOOL batteryMonitoringEnabled; @property (readonly) float batteryLevel; @property (readonly) NSString* systemVersion; @end
 @interface NSProcessInfo : NSObject @property (class, readonly) NSProcessInfo* processInfo; @property (readonly) NSInteger thermalState; @end
 enum { UIImpactFeedbackStyleLight, UIImpactFeedbackStyleMedium };
 @interface UIFeedbackGenerator : NSObject - (void)prepare; @end

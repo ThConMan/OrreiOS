@@ -78,8 +78,18 @@ typedef int BOOL;
  * (docs/MACOS-ARM64.md; it defines PORT_GAMEPTR_PLUGIN); code built
  * without it (platform/gx) uses port_game_ptr. Both bases are 0 on every
  * other host. */
-#if defined(__APPLE__) && defined(__aarch64__)
-/* (Pokémon Colosseum: one window, host/colo.h's COLO_BASE, for both halves; tools/ios_link.py checks they agree) */
+#if defined(__APPLE__) && defined(__aarch64__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+/* (Pokémon Colosseum on an iPhone: one window, wherever the app found room for it, as host/colo.h's COLO_BASE.
+ * Nothing may use it before the game starts: host/ios.c sets it) */
+#ifdef __cplusplus
+extern "C" char colo_window[] __attribute__((weak_import));   /* (a declaration: extern "C" says extern) */
+#else
+extern char colo_window[] __attribute__((weak_import));
+#endif
+#define PORT_GAME_LO ((unsigned long long)(__UINTPTR_TYPE__)colo_window)
+#define PORT_GAME_HI PORT_GAME_LO
+#elif defined(__APPLE__) && defined(__aarch64__)
+/* (Pokémon Colosseum: one window, host/colo.h's COLO_LINK_BASE, for both halves; tools/ios_link.py checks they agree) */
 #define PORT_GAME_LO 0x800000000ull
 #define PORT_GAME_HI 0x800000000ull
 #else

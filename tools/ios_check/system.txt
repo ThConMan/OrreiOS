@@ -379,7 +379,9 @@ usleep
 vfprintf
 vm_allocate
 vm_deallocate
+vm_protect
 vm_read_overwrite
+vm_region_64
 vm_region_recurse_64
 vm_remap
 void

@@ -36,6 +36,88 @@ extern const u8 colo_ios_data[], colo_ios_data_end[];
 
 u64 colo_game_lo, colo_game_hi;   /* no separate image: the game's code is the app's */
 
+/* ---------------------------------------------------------------- the game's window
+ * The app reserved it when it opened, before anything else could take the room (ios/app/OrreiOS.m
+ * reserve_game_window), and says where: ORRE_GAME_BASE, a multiple of 4 GiB, and ORRE_GAME_SPANS, the
+ * places in it that it holds ("start+size,...": hold_places has the list). The game maps over those and
+ * nowhere else that anything is (colo_mmap_noreplace, view). */
+#define SPANS_MAX 16
+static struct { u64 at, size; } spans[SPANS_MAX];
+static int spans_n;
+
+int colo_ios_reserved(u64 at, u64 size)
+{
+    for (int i = 0; i < spans_n; i++)
+        if (at >= spans[i].at && size <= spans[i].size && at - spans[i].at <= spans[i].size - size) return 1;
+    return 0;
+}
+
+/* the GOT slot of colo_window: the page from adrp, the offset from the ldr's own encoding (an ldr of a GOT
+ * entry by 8-byte units, which the linker leaves as it is: the symbol is a weak import) */
+static void** window_slot(void)
+{
+    u64 page; const u32* ldr;
+    __asm__ volatile("adrp %0, _colo_window@GOTPAGE\n"
+                     "1: ldr xzr, [%0, _colo_window@GOTPAGEOFF]\n"
+                     "adr %1, 1b" : "=&r"(page), "=r"(ldr));
+    if ((*ldr & 0xFFC00000u) != 0xF9400000u) return NULL;   /* ldr Xt, [Xn, #imm] */
+    return (void**)(uintptr_t)(page + ((*ldr >> 10) & 0xFFF) * 8);
+}
+
+/* (never inlined: to the compiler colo_window's address is a constant, which nothing in colo_ios_run may read) */
+static __attribute__((noinline)) void place_window(void)
+{
+    const char* base = getenv("ORRE_GAME_BASE");
+    if (!base || !*base) {
+        const char* map = getenv("ORRE_GAME_MAP");
+        colo_log("no room for the game's memory on this iPhone. What the app saw:\n%s\n", map ? map : "(nothing)");
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GAME_NAME,
+                                 "This iPhone didn't give OrreiOS the room the game needs. Tap Report in the launcher and attach "
+                                 "the file to an issue on OrreiOS's GitHub page.", NULL);
+        exit(1);
+    }
+    const u64 b = strtoull(base, NULL, 16);
+    if (!b || (b & 0xFFFFFFFFull)) colo_fatal("the game's base %s is not a multiple of 4 GiB", base);
+    const char* at = getenv("ORRE_GAME_SPANS");
+    while (at && *at && spans_n < SPANS_MAX) {
+        char* end;
+        const u64 start = strtoull(at, &end, 16);
+        if (*end != '+') break;
+        const u64 size = strtoull(end + 1, &end, 16);
+        if (size) { spans[spans_n].at = start; spans[spans_n].size = size; spans_n++; }
+        at = *end == ',' ? end + 1 : end;
+    }
+    /* the places the game cannot do without (the app found them free) */
+    static const u32 needed[][2] = { {0, 0x4000000}, {0x20000000, 0x10000000}, {COLO_LOW_BASE, COLO_LOW_END - COLO_LOW_BASE},
+                                     {MEM1_BASE, 0x4000000}, {0xCC000000u, 0x100000}, {0xE0000000u, 0x100000} };
+    for (size_t i = 0; i < sizeof needed / sizeof needed[0]; i++)
+        if (!colo_ios_reserved(b + needed[i][0], needed[i][1]))
+            colo_fatal("the app does not hold %llx in the game's window (%s)", b + needed[i][0], getenv("ORRE_GAME_SPANS"));
+    void** slot = window_slot();
+    if (!slot) colo_fatal("cannot find where the game's base goes");
+    /* the slot is in the GOT, which dyld leaves read-only: writable for the one write */
+    vm_address_t region = (vm_address_t)(uintptr_t)slot;
+    vm_size_t region_size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+    if (vm_region_64(mach_task_self(), &region, &region_size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object) != KERN_SUCCESS)
+        colo_fatal("cannot read the protection of the game's base");
+    const uintptr_t page = (uintptr_t)slot & ~(uintptr_t)(getpagesize() - 1);
+    if (!(info.protection & VM_PROT_WRITE) && mprotect((void*)page, getpagesize(), PROT_READ | PROT_WRITE)) {
+        const int err = errno;   /* (then as a private copy of the page, as some systems allow instead) */
+        const kern_return_t k = vm_protect(mach_task_self(), (vm_address_t)page, (vm_size_t)getpagesize(), FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+        if (k != KERN_SUCCESS) colo_fatal("cannot set the game's base: %s, then %s", strerror(err), mach_error_string(k));
+    }
+    *slot = (void*)(uintptr_t)b;
+    if (!(info.protection & VM_PROT_WRITE))   /* back as it was */
+        mprotect((void*)page, getpagesize(), (info.protection & VM_PROT_READ ? PROT_READ : 0) | (info.protection & VM_PROT_EXECUTE ? PROT_EXEC : 0));
+    /* read back from the slot itself, which every use of the base loads (tools/ios_link.py window_check) */
+    const u64 now = (u64)(uintptr_t)*(void* volatile*)slot;
+    if (now != b) colo_fatal("the game's base is %llx, not %llx", now, b);
+    colo_log("the game's memory: %llx (%s)\n", b, getenv("ORRE_GAME_SPANS"));
+}
+
 static void reserve(u64 at, u64 size, int prot, const char* what)
 {
     if (colo_mmap_noreplace((void*)(uintptr_t)at, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0) != (void*)(uintptr_t)at)
@@ -50,6 +132,8 @@ void colo_macos_load_game(void)
     if (size < sizeof *eh || memcmp(eh->ident, "\x7f" "ELF", 4) || eh->phoff + (u64)eh->phnum * eh->phentsize > size)
         colo_fatal("the game's data is damaged");
     const Elf64Phdr* ph = (const Elf64Phdr*)(colo_ios_data + eh->phoff);
+    /* linked at its place in a window at COLO_LINK_BASE (tools/ios_objects.py): the same place in this one. It
+     * holds no full addresses (pointers in game data are 32-bit guest addresses), so it moves as it is */
     u64 lo = ~0ull, hi = 0;
     for (int i = 0; i < eh->phnum; i++) {
         if (ph[i].type != 1 || !ph[i].memsz) continue;   /* PT_LOAD */
@@ -57,12 +141,12 @@ void colo_macos_load_game(void)
         if (ph[i].vaddr + ph[i].memsz > hi) hi = ph[i].vaddr + ph[i].memsz;
     }
     lo &= ~0x3FFFull; hi = (hi + 0x3FFF) & ~0x3FFFull;
-    if (lo < COLO_BASE || lo >= hi || hi > COLO_BASE + COLO_IOS_FN_BASE) colo_fatal("the game's data is at %llx-%llx", lo, hi);
-    reserve(lo, hi - lo, PROT_READ | PROT_WRITE, "the game's data");
+    if (lo < COLO_LINK_BASE || lo >= hi || hi > COLO_LINK_BASE + COLO_IOS_FN_BASE) colo_fatal("the game's data is at %llx-%llx", lo, hi);
+    reserve(lo - COLO_LINK_BASE + COLO_BASE, hi - lo, PROT_READ | PROT_WRITE, "the game's data");
     for (int i = 0; i < eh->phnum; i++) {
         if (ph[i].type != 1 || !ph[i].memsz) continue;
         if (ph[i].offset + ph[i].filesz > size) colo_fatal("the game's data is cut short");
-        memcpy((void*)(uintptr_t)ph[i].vaddr, colo_ios_data + ph[i].offset, ph[i].filesz);
+        memcpy((void*)(uintptr_t)(ph[i].vaddr - COLO_LINK_BASE + COLO_BASE), colo_ios_data + ph[i].offset, ph[i].filesz);
     }
 }
 
@@ -71,8 +155,9 @@ static int view(vm_address_t memory, u64 at, u32 from, u32 size)
 {
     vm_address_t where = (vm_address_t)at;
     vm_prot_t current, maximum;
-    /* VM_FLAGS_FIXED without VM_FLAGS_OVERWRITE: refused where something is mapped */
-    return vm_remap(mach_task_self(), &where, size, 0, VM_FLAGS_FIXED, mach_task_self(), memory + from, FALSE,
+    /* over the app's reservation for the game; anywhere else only where nothing is mapped */
+    const int flags = VM_FLAGS_FIXED | (colo_ios_reserved(at, size) ? VM_FLAGS_OVERWRITE : 0);
+    return vm_remap(mach_task_self(), &where, size, 0, flags, mach_task_self(), memory + from, FALSE,
                     &current, &maximum, VM_INHERIT_NONE) == KERN_SUCCESS;
 }
 
@@ -86,7 +171,7 @@ void colo_ios_map_memory(void)
     if (!view(memory, COLO_BASE + 0xC0000000u, 0, size)) colo_log("warning: no uncached view of MEM1\n");
     if (!view(memory, COLO_BASE + 0x10000, 0x10000, size - 0x10000)) colo_log("warning: no physical view of MEM1\n");
     /* where the game's 64-bit address arithmetic lands outside the window (main.c) */
-    static const u64 mirrors[] = { COLO_BASE - 0x80000000ull, COLO_BASE - 0x40000000ull, COLO_BASE + 0x100000000ull };
+    const u64 mirrors[] = { COLO_BASE - 0x80000000ull, COLO_BASE - 0x40000000ull, COLO_BASE + 0x100000000ull };
     for (size_t i = 0; i < sizeof mirrors / sizeof mirrors[0]; i++)
         if (!view(memory, mirrors[i], 0, size)) colo_log("warning: no mirror of MEM1 at %llx\n", mirrors[i]);
 }
@@ -211,7 +296,8 @@ static void last(void)
 
 #ifdef COLO_SIM
 /* tools/ios_sim.sh: no disc may go where the simulator runs, so this stands for the game: its window, over the launcher's,
- * drawn and fed events for a few seconds, then the end of a game */
+ * drawn and fed events; to the launcher after 2 seconds, and the end of a game 23 seconds after it is back (by the clock:
+ * a phone that shows 120 frames a second would finish a count of frames in half the time) */
 static void shell_test(void)
 {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER)) colo_fatal("SDL: %s", SDL_GetError());
@@ -222,7 +308,8 @@ static void shell_test(void)
     SDL_GetRendererOutputSize(r, &wide, &high);
     colo_log("shell test: a window of %dx%d\n", wide, high);
     { int phone[4]; colo_ios_phone(phone); }   /* (the first only asks) */
-    for (; frames < 1500; frames++) {
+    Uint64 started = SDL_GetTicks64(), back_at = 0;
+    for (; back_at ? SDL_GetTicks64() - back_at < 23000 : 1; frames++) {
         for (SDL_Event e; SDL_PollEvent(&e); events++) if (events < 60) colo_log("event %#x\n", e.type);
         int w_now, h_now;
         SDL_GetRendererOutputSize(r, &w_now, &h_now);
@@ -240,11 +327,15 @@ static void shell_test(void)
         SDL_RenderPresent(r);
         colo_ios_tap();
         if (colo_ios_asleep()) { colo_log("shell test: not in front\n"); colo_ios_sleep(); colo_log("shell test: in front\n"); }
-        if (frames == 120) { colo_log("shell test: to the launcher\n"); colo_ios_launcher(0); colo_log("shell test: back\n"); }
+        if (!back_at && SDL_GetTicks64() - started >= 2000) {
+            colo_log("shell test: to the launcher\n"); colo_ios_launcher(0); colo_log("shell test: back\n");
+            back_at = SDL_GetTicks64();
+        }
     }
     int phone[4] = {-1, -1, -1, -1};
     colo_ios_phone(phone);
-    colo_log("shell test: %d frames, %d events; processor %d%%, memory %d MB, battery %d, heat %d\n", frames, events, phone[0], phone[1], phone[2], phone[3]);
+    colo_log("shell test: %d frames in %.1f s, %d events; processor %d%%, memory %d MB, battery %d, heat %d\n", frames,
+             (double)(SDL_GetTicks64() - started) / 1000, events, phone[0], phone[1], phone[2], phone[3]);
     colo_ios_launcher(1);
 }
 #endif
@@ -261,6 +352,7 @@ __attribute__((visibility("default"))) int colo_ios_run(const OrreShell* s)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");         /* fingers are the touch controls' (touch.c), not a mouse */
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");   /* a swipe from the edge has to be made twice */
     prepare();
+    place_window();   /* before anything uses a game address */
 #ifdef COLO_SIM
     if (getenv("COLO_SHELL_TEST")) shell_test();
 #endif

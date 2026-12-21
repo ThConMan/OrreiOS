@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What the app asks for. A sideloading signer keeps what its account may grant and drops the rest. Both give the app
+     more room: the game needs one free 4 GiB stretch at a multiple of 4 GiB, and on iOS 27 an app without them gets
+     only about 6 GiB above 0x7000000000 (ios/app/OrreiOS.m hold_places). -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.developer.kernel.increased-memory-limit</key><true/>
+  <key>com.apple.developer.kernel.extended-virtual-addressing</key><true/>
+</dict>
+</plist>

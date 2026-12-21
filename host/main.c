@@ -195,7 +195,7 @@ extern u32 __stop_colo_ctors[] __attribute__((weak));
 static void run_ctors(void)
 {
     int n = 0;
-#if COLO_BASE
+#if COLO_WINDOWED
     /* a pointer is 8 bytes here (the game image is above 4 GiB): the entries are too */
     typedef void (*Ctor)(void);
     for (const Ctor* p = (const Ctor*)__start_colo_ctors; p < (const Ctor*)__stop_colo_ctors; p++) {
@@ -383,7 +383,7 @@ int colo_host_main(int argc, char** argv)
 #endif
     mmap(G(0xCC000000), 0x00010000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     mmap(G(0xE0000000), 0x00010000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-#if COLO_BASE && !COLO_IOS
+#if COLO_WINDOWED && !COLO_IOS
     /* On the console a pointer wraps at 4 GiB; here game code's arithmetic does not, so a file
      * offset plus a base in MEM1 (the i32 index a large unsigned value makes negative) or a
      * physical address plus 0x80000000 can land just outside the window. MEM1 is there too,
@@ -404,7 +404,7 @@ int colo_host_main(int argc, char** argv)
     low_memory();
     window_icon();
     extern void colo_apply_fixups(void); colo_apply_fixups();
-#if COLO_BASE && !COLO_IOS
+#if COLO_WINDOWED && !COLO_IOS
     extern void colo_fntab_resolve(void); colo_fntab_resolve();
 #endif
     colo_os_start(game_entry);
@@ -473,12 +473,14 @@ extern u32 __stop_colo_fixups[] __attribute__((weak));
 void colo_apply_fixups(void)
 {
     int n = 0;
-#if COLO_BASE
-    /* a pointer is 8 bytes here and the slots are words: the table holds slot and address */
-    typedef struct { u32* slot; const void* target; } Fixup;
+#if COLO_WINDOWED
+    /* a pointer is 8 bytes here and the slots are words: the table holds slot and address. Only their low
+     * words count: the slot is in the game's window (on an iPhone the table holds just its place there,
+     * tools/ios_objects.py, as the window moves) and the target is the guest address the slot gets */
+    typedef struct { const void* slot; const void* target; } Fixup;
     for (const Fixup* p = (const Fixup*)__start_colo_fixups; p < (const Fixup*)__stop_colo_fixups; p++) {
         if (!p->slot) continue;
-        *p->slot = __builtin_bswap32((u32)(uintptr_t)p->target); n++;
+        *(u32*)G((gptr)(uintptr_t)p->slot) = __builtin_bswap32((u32)(uintptr_t)p->target); n++;
     }
 #else
     for (const u32* p = __start_colo_fixups; p < __stop_colo_fixups; p++) {
@@ -489,7 +491,7 @@ void colo_apply_fixups(void)
 #endif
     colo_log("fixups: %d\n", n);
 }
-#if COLO_BASE
+#if COLO_WINDOWED
 /* GA of an address outside the game's window: the game would keep the wrong pointer */
 void colo_ga_outside(const void* p)
 {
