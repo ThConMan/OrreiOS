@@ -1,0 +1,19 @@
+# The port: GSgfxHaltInit copies the PowerPC exception handlers' code into low memory. Here they are empty host
+# functions whose address is no game memory (on iPhone a number in the window, unmapped): reading it crashed XD at start.
+diff --git a/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp b/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp
+--- a/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp
++++ b/src/game/pxdvs/GSAPI/GSgfxM/halt.cpp
+@@ -284,9 +284,13 @@
+     memcpy(_haltOldISIHandler, (void*)0x80000400, sizeof(_haltOldISIHandler));
+     memcpy(_haltOldAlignmentHandler, (void*)0x80000600, sizeof(_haltOldAlignmentHandler));
+     memcpy(_haltOldProgramHandler, (void*)0x80000700, sizeof(_haltOldProgramHandler));
++#if defined(__MWERKS__) && !defined(COLO_XD)   /* the port: the handlers are empty host functions, and their code is not in game memory to copy */
+     memcpy((void*)0x80000300, (void*)_haltDSIHandler, 0x74);
+     memcpy((void*)0x80000400, (void*)_haltISIHandler, 0x34);
+     memcpy((void*)0x80000600, (void*)_haltAlignmentHandler, 0x34);
++#else   /* (still taken as values, as the function table has them) */
++    { static void (*volatile const keep[])() = { _haltDSIHandler, _haltISIHandler, _haltAlignmentHandler }; (void)keep; }
++#endif
+     DCFlushRange((void*)0x80000300, 0x1000);
+     _haltHandlerInstalled = 1;
+     OSRestoreInterrupts(enabled);

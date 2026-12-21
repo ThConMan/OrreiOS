@@ -1,0 +1,435 @@
+// The launcher's pages in OrreiOS: what preload.js uses of Electron, and the questions its main program asks (a file,
+// a name, yes or no), which Electron shows in windows of the system's. Loaded before the launcher's own scripts.
+(() => {
+  'use strict';
+  // iOS 16's web view has no popovers (Safari 17 brought them): the launcher's menus and update card would stand open
+  // over the page, and Play would stop at ':popover-open'. Here they are a class, with the parts the launcher uses.
+  if (typeof HTMLElement === 'function' && !('showPopover' in HTMLElement.prototype)) {
+    document.documentElement.classList.add('orre-no-popover');
+    const OPEN = 'orre-popover-open', fix = selector => typeof selector === 'string' ? selector.replace(/:popover-open\b/g, `.${OPEN}`) : selector;
+    for (const [proto, names] of [[Element.prototype, ['matches', 'closest', 'querySelector', 'querySelectorAll']], [Document.prototype, ['querySelector', 'querySelectorAll']], [DocumentFragment.prototype, ['querySelector', 'querySelectorAll']]])
+      for (const name of names) {
+        const was = proto[name];
+        if (typeof was === 'function') proto[name] = function (selector, ...rest) { return was.call(this, fix(selector), ...rest); };
+      }
+    const kind = element => (element.getAttribute('popover') || 'auto').toLowerCase() === 'manual' ? 'manual' : 'auto';
+    const isOpen = element => element.classList.contains(OPEN);
+    const fire = (element, type, oldState, newState) => {
+      const event = new Event(type, { cancelable: type === 'beforetoggle' });
+      Object.assign(event, { oldState, newState });
+      return element.dispatchEvent(event);
+    };
+    const hide = element => {
+      if (!isOpen(element)) return;
+      fire(element, 'beforetoggle', 'open', 'closed');
+      element.classList.remove(OPEN);
+      setTimeout(() => fire(element, 'toggle', 'open', 'closed'));
+    };
+    const show = element => {
+      if (isOpen(element) || !fire(element, 'beforetoggle', 'closed', 'open')) return;
+      if (kind(element) === 'auto') for (const other of document.querySelectorAll(`.${OPEN}`)) if (other !== element && kind(other) === 'auto' && !other.contains(element)) hide(other);
+      element.classList.add(OPEN);
+      setTimeout(() => fire(element, 'toggle', 'closed', 'open'));
+    };
+    Object.assign(HTMLElement.prototype, {
+      showPopover() { show(this); },
+      hidePopover() { hide(this); },
+      togglePopover(force) { ((force === undefined ? !isOpen(this) : force) ? show : hide)(this); return isOpen(this); }
+    });
+    Object.defineProperty(HTMLElement.prototype, 'popover', { configurable: true,
+      get() { return this.hasAttribute('popover') ? kind(this) : null; },
+      set(value) { if (value == null) this.removeAttribute('popover'); else this.setAttribute('popover', value); } });
+    // a button that names one opens it; a tap elsewhere, or Escape, closes the auto ones
+    document.addEventListener('click', event => {
+      const button = event.target.closest?.('[popovertarget]');
+      const target = button && !button.disabled && document.getElementById(button.getAttribute('popovertarget'));
+      if (target) {
+        const action = button.getAttribute('popovertargetaction') || 'toggle';
+        (action === 'show' || (action === 'toggle' && !isOpen(target)) ? show : hide)(target);
+        return;
+      }
+      for (const open of [...document.querySelectorAll(`.${OPEN}`)]) if (kind(open) === 'auto' && !open.contains(event.target)) hide(open);
+    }, true);
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      const last = [...document.querySelectorAll(`.${OPEN}`)].filter(element => kind(element) === 'auto').pop();
+      if (last) hide(last);
+    }, true);
+  }
+  // (Safari 17.4)
+  if (typeof Element === 'function' && !Element.prototype.checkVisibility) {
+    Element.prototype.checkVisibility = function (options = {}) {
+      if (!this.isConnected || !this.getClientRects().length) return false;
+      const style = getComputedStyle(this);
+      return !((options.visibilityProperty || options.checkVisibilityCSS) && style.visibility !== 'visible') && !((options.opacityProperty || options.checkOpacity) && style.opacity === '0');
+    };
+  }
+  const { encode, decode } = window.OrreCodec;
+  const native = window.webkit?.messageHandlers?.orre;   // the app, when this is in it
+  // Pictures the launcher names colo-texture://… come from this server
+  const SCHEME = 'colo-texture://', HERE = '/scheme/colo-texture/';
+  const inward = text => text.startsWith(SCHEME) ? HERE + text.slice(SCHEME.length) : text;
+  const outward = text => text.startsWith(HERE) ? SCHEME + text.slice(HERE.length) : text;
+
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // The server is gone for a moment when the app comes back from the background. A request that never reached it is sent again.
+  async function reach(url, options) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await fetch(url, options); }
+      catch (error) { if (attempt >= 20) throw error; await wait(150 + attempt * 50); }
+    }
+  }
+  const listeners = new Map();
+  const ipcRenderer = {
+    async invoke(channel, ...args) {
+      const response = await reach(`/ipc/${encodeURIComponent(channel)}`, { method: 'POST', body: encode(args, outward) });
+      if (!response.ok) throw new Error(`The launcher didn't answer (${response.status}).`);
+      const answer = decode(await response.arrayBuffer(), inward);
+      if (answer.error) throw new Error(answer.error);
+      return answer.ok;
+    },
+    on(channel, listener) { if (!listeners.has(channel)) listeners.set(channel, []); listeners.get(channel).push(listener); return ipcRenderer; },
+    send(channel, ...args) { ipcRenderer.invoke(channel, ...args).catch(() => {}); }
+  };
+  window.OrreRequire = name => {
+    if (name !== 'electron') throw new Error(`${name} is not here`);
+    return { ipcRenderer, contextBridge: { exposeInMainWorld: (key, api) => { window[key] = api; } },
+      webFrame: { getZoomFactor: () => 1 }, webUtils: { getPathForFile: () => '' } };
+  };
+  async function listen() {
+    let last = null;
+    for (;;) {
+      try {
+        const response = await fetch(last === null ? '/events' : `/events?after=${last}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(String(response.status));
+        const answer = decode(await response.arrayBuffer());
+        last = answer.last;
+        for (const message of answer.messages) {
+          const [channel, ...args] = decode(message, inward);
+          for (const listener of listeners.get(channel) || []) try { listener({}, ...args); } catch (error) { console.error(error); }
+        }
+      } catch (_) { await wait(400); }
+    }
+  }
+  listen();
+
+  // --- The questions
+  const make = (tag, properties = {}, ...children) => {
+    const element = Object.assign(document.createElement(tag), properties);
+    element.append(...children.filter(Boolean));
+    return element;
+  };
+  const sizeText = n => n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+  function sheet(title, content, buttons, cancelled) {
+    const dialog = make('dialog', { className: 'orre-sheet' });
+    const close = answer => { if (!dialog.isConnected) return; dialog.close(); dialog.remove(); answer?.(); };
+    dialog.append(make('h2', { textContent: title }), make('div', { className: 'orre-sheet-body' }, ...content),
+      make('div', { className: 'orre-sheet-buttons' }, ...buttons.map(({ text, act, main, stay }) =>
+        make('button', { type: 'button', textContent: text, className: main ? 'primary' : 'secondary', onclick: () => stay ? act() : close(act) }))));
+    dialog.addEventListener('cancel', event => { event.preventDefault(); close(cancelled); });
+    document.body.append(dialog);
+    dialog.showModal();
+    return { dialog, close };
+  }
+  const reply = (id, value) => reach('/answer', { method: 'POST', body: encode({ id, value }) });
+
+  // the app picks and keeps a file itself; a browser sends it
+  const pick = about => native.postMessage({ pick: about.extensions, many: Boolean(about.many) });
+  function upload(file, progress) {
+    return new Promise((resolve, reject) => {
+      const send = new XMLHttpRequest();
+      send.open('POST', `/upload/${encodeURIComponent(file.name)}`);
+      send.upload.onprogress = event => progress(event.loaded / (event.total || file.size || 1));
+      send.onload = () => send.status === 200 ? resolve(JSON.parse(send.responseText).path) : reject(new Error(send.responseText || 'The file could not be copied.'));
+      send.onerror = () => reject(new Error('The file could not be copied. Keep OrreiOS open while it copies.'));
+      send.send(file);
+    });
+  }
+  const questions = {
+    open(about) {
+      const chosen = new Set(), done = value => reply(about.id, value);
+      const list = make('div', { className: 'orre-files' });
+      const note = make('p', { className: 'orre-note' });
+      const buttons = [{ text: 'Cancel', act: () => done(null) }];
+      let shown;
+      for (const file of about.files) {
+        const row = make('button', { type: 'button', className: 'orre-file' }, make('span', { textContent: file.name }), make('small', { textContent: file.folder ? 'Folder' : sizeText(file.size) }));
+        row.onclick = () => {
+          if (!about.many) return shown.close(() => done([file.path]));
+          chosen.has(file.path) ? chosen.delete(file.path) : chosen.add(file.path);
+          row.setAttribute('aria-pressed', String(chosen.has(file.path)));
+        };
+        list.append(row);
+      }
+      note.textContent = about.folders ? 'Folders in OrreiOS, in the Files app.' : about.files.length ? 'In OrreiOS already, or choose another from this phone.' : 'Nothing suitable is in OrreiOS yet. Choose one from this phone.';
+      if (!about.folders) {
+        const input = make('input', { type: 'file', multiple: about.many, hidden: true });
+        input.onchange = async () => {
+          const paths = [];
+          try {
+            for (const file of input.files) {
+              if (about.extensions.length && !about.extensions.includes(file.name.split('.').pop().toLowerCase())) throw new Error(`${file.name} isn't the right kind of file (${about.extensions.map(each => '.' + each).join(', ')}).`);
+              paths.push(await upload(file, part => { note.textContent = `Copying ${file.name}: ${Math.round(part * 100)}%`; }));
+            }
+            if (paths.length) shown.close(() => done(paths));
+          } catch (error) { note.textContent = error.message; input.value = ''; }
+        };
+        list.append(input);
+        buttons.push({ text: 'From this phone…', stay: true, main: !about.files.length, act: async () => {
+          if (!native) return input.click();
+          note.textContent = 'Copying the file into OrreiOS…';
+          const picked = await pick(about).catch(error => ({ error: error.message }));
+          if (picked?.paths?.length) return shown.close(() => done(picked.paths));
+          note.textContent = picked?.error || 'No file was chosen.';
+        } });
+      }
+      if (about.many) buttons.push({ text: 'Choose', main: true, act: () => done(chosen.size ? [...chosen] : null) });
+      shown = sheet(about.title, [note, list], buttons, () => done(null));
+    },
+    save(about) {
+      const name = make('input', { type: 'text', value: about.name, spellcheck: false, autocapitalize: 'off' });
+      const content = [make('p', { className: 'orre-note', textContent: 'Saved in the Files app, under OrreiOS, Exports.' }), name];
+      if (about.kinds.length > 1) {
+        const kind = make('select', {}, ...about.kinds.map(each => make('option', { value: each.extension, textContent: each.name })));
+        kind.onchange = () => { name.value = `${name.value.replace(/\.[^.]+$/, '')}.${kind.value}`; };
+        content.push(kind);
+      }
+      sheet(about.title, content, [{ text: 'Cancel', act: () => reply(about.id, null) }, { text: 'Save', main: true, act: () => reply(about.id, name.value) }], () => reply(about.id, null));
+    },
+    message(about) {
+      const check = about.checkbox && make('input', { type: 'checkbox' });
+      const answer = response => reply(about.id, { response, checked: Boolean(check?.checked) });
+      sheet(about.message || about.title, [about.detail && make('p', { textContent: about.detail }), check && make('label', { className: 'orre-check' }, check, about.checkbox)],
+        about.buttons.map((text, i) => ({ text, main: i === about.defaultId, act: () => answer(i) })), () => answer(about.cancelId));
+    },
+    async paste(about) {
+      let text = '';
+      try { text = native ? await native.postMessage({ paste: true }) : await navigator.clipboard.readText(); } catch (_) { /* nothing to paste */ }
+      reply(about.id, text || '');
+    }
+  };
+  const whenBody = act => document.body ? act() : addEventListener('DOMContentLoaded', act, { once: true });
+  ipcRenderer.on('orre:ask', (_event, about) => whenBody(() => questions[about.kind](about)));
+  ipcRenderer.on('orre:text', (_event, title, text) => whenBody(() => sheet(title, [make('pre', { textContent: text })], [{ text: 'Close', main: true, act() {} }], () => {})));
+  const root = document.documentElement;
+  root.classList.add('orre-phone');
+  // which end of the screen the camera is at
+  const turned = () => {
+    root.classList.toggle('camera-left', window.orientation === 90);
+    root.classList.toggle('camera-right', window.orientation === -90);
+  };
+  turned();
+  addEventListener('orientationchange', turned);
+  addEventListener('resize', turned);
+
+  // A window's top pulled down puts it away, as its close button does
+  let pulled = null;
+  addEventListener('touchstart', event => {
+    const head = event.target.closest?.('.launcher-modal > .modal-head'), close = head?.querySelector('.modal-close');
+    pulled = close && event.touches.length === 1 && !event.target.closest('button') ? { sheet: head.parentElement, close, from: event.touches[0].clientY, by: 0, at: event.timeStamp } : null;
+  }, { passive: true });
+  addEventListener('touchmove', event => {
+    if (!pulled) return;
+    pulled.by = Math.max(0, event.touches[0].clientY - pulled.from);
+    pulled.sheet.style.transition = 'none';
+    pulled.sheet.style.transform = `translateY(${pulled.by}px)`;
+  }, { passive: true });
+  const letGo = event => {
+    if (!pulled) return;
+    const { sheet, close, by, at } = pulled, away = event.type === 'touchend' && (by > 110 || (by > 30 && by / (event.timeStamp - at) > 0.6));
+    pulled = null;
+    sheet.style.transition = 'transform .22s cubic-bezier(.2, .85, .25, 1)';
+    sheet.style.transform = away ? 'translateY(100%)' : '';
+    setTimeout(() => { if (away) close.click(); sheet.style.transition = sheet.style.transform = ''; }, away ? 200 : 230);
+  };
+  addEventListener('touchend', letGo);
+  addEventListener('touchcancel', letGo);
+
+  // A press is felt, as iOS's own controls are: a light tap for a button, a tick for a switch or a choice
+  if (native) {
+    const feel = kind => { native.postMessage({ feel: kind }).catch(() => {}); };
+    addEventListener('click', event => { const on = event.target.closest?.('button, summary, [role="tab"]'); if (on && !on.disabled) feel(on.id === 'play' ? 'play' : 'tap'); }, true);
+    addEventListener('change', event => { if (event.target.matches?.('input[type="checkbox"], input[type="radio"], select')) feel('tick'); }, true);
+  }
+  // How the phone is held: a phone with its rotation locked turns only if the app says so
+  async function holdScreen() {
+    const now = await ipcRenderer.invoke('orre:screen');
+    let shown;
+    const rows = [['auto', 'Follow the phone', 'Turns as you turn it. Rotation lock in Control Center counts.'], ['upright', 'Vertical', 'The game at the top, the buttons under it.'],
+      ['sideways', 'Sideways', 'The game fills the screen, the buttons over it.']].map(([way, name, about]) => {
+      const row = make('button', { type: 'button', className: 'orre-file orre-choice', onclick: () => shown.close(() => ipcRenderer.invoke('orre:screen', way)) }, make('span', { textContent: name }), make('small', { textContent: about }));
+      row.setAttribute('aria-pressed', String(way === now));
+      return row;
+    });
+    shown = sheet('Screen', [make('div', { className: 'orre-files' }, ...rows), make('p', { className: 'orre-note', textContent: 'You can change it while a game waits here too: MENU in the game, then Screen.' })], [{ text: 'Close', act() {} }], () => {});
+  }
+  const when = at => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+  const long = seconds => { const m = Math.floor(seconds / 60), h = Math.floor(m / 60); return h ? `${h} h ${m % 60} min played` : `${m} min played`; };
+
+  // The tab pressed, whole in a row of them that slides
+  addEventListener('click', event => event.target.closest?.('.nav-tab, .settings-tab')?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' }));
+
+  // What lived in the bars a phone has no room for, at the rail's end
+  whenBody(() => {
+    const rail = document.querySelector('.nav-bar');
+    for (const [id, text, icon] of [['orre-screen', 'Screen', 'M6 2.5h8v15H6zM9 15h2'], ['open-changelog', "What's new", 'M5 2.8h7.2L15.5 6v11.2H5z'], ['toggle-activity-log', 'Log', 'M3.5 5l4 4-4 4M9.5 14.5h7']]) {
+      const from = document.getElementById(id);
+      if (!rail || (!from && id !== 'orre-screen')) continue;
+      const button = make('button', { type: 'button', className: 'nav-tab orre-extra', onclick: () => from ? from.click() : holdScreen() });
+      button.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${icon}"/></svg><span></span>`;
+      button.lastChild.textContent = text;
+      rail.append(button);
+    }
+    const plain = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    const told = (title, text) => sheet(title, [make('p', { textContent: text })], [{ text: 'OK', main: true, act() {} }], () => {});
+    // A problem report to send with a bug: one text file in OrreiOS's folder in Files, which then opens on it
+    const report = make('button', { type: 'button', className: 'nav-tab orre-extra', onclick: () => sheet('Make a problem report?', [make('p', { textContent:
+      "It saves one text file in OrreiOS's folder in Files, with your iPhone's model and iOS version, the game log and the newest crash reports, and opens Files on it so you can share it. None of your saves are in it." })],
+      [{ text: 'Cancel', act() {} }, { text: 'Save report', main: true, act: () => ipcRenderer.invoke('orre:report').catch(error => told("Couldn't make the report", plain(error))) }], () => {}) });
+    report.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.8h7.2L15.5 6v11.2H5zM8 9h5M8 12h5M8 15h3"/></svg><span></span>';
+    report.lastChild.textContent = 'Report';
+    if (rail) { const screenTab = rail.querySelector('.orre-extra'); if (screenTab) screenTab.after(report); else rail.append(report); }
+    // A new OrreiOS on its releases page: a quiet Update tab with a dot, after Play. Nothing pops up. An iPhone app can't
+    // replace itself, so Get it opens the release, to download the IPA and install it the way OrreiOS was installed
+    const offer = release => {
+      if (!release || !rail || rail.querySelector('.orre-update')) return;
+      const notes = String(release.notes || '').split('\n').map(line => line.trim()).filter(Boolean).slice(0, 14).join('\n');
+      const tab = make('button', { type: 'button', className: 'nav-tab orre-extra orre-update', onclick: () => sheet(`OrreiOS ${release.version} is out`,
+        [make('p', { className: 'orre-note', textContent: `You have ${release.now}. Download the new IPA and install it over this one the way you installed OrreiOS (SideStore, AltStore, TrollStore...). Your saves and settings stay.` }),
+          make('pre', { className: 'orre-update-notes', textContent: notes })],
+        [{ text: 'Later', act() {} }, { text: 'Get it', main: true, act: () => ipcRenderer.invoke('orre:app-update-get').catch(error => told("Couldn't open it", plain(error))) }], () => {}) });
+      tab.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9.5M6 8.5l4 4 4-4M4 16.5h12"/></svg><span></span><i class="orre-dot" aria-hidden="true"></i>';
+      tab.querySelector('span').textContent = 'Update';
+      tab.setAttribute('aria-label', `OrreiOS ${release.version} is out`);
+      const play = [...rail.querySelectorAll('.nav-tab')].find(each => each.textContent.trim() === 'Play');
+      if (play) play.after(tab); else rail.prepend(tab);
+    };
+    ipcRenderer.invoke('orre:app-update').then(offer).catch(() => {});
+    ipcRenderer.on('orre:app-update', (_event, release) => offer(release));
+    // A game that waits under the launcher (MENU in it): the way back is where Play was, and at the rail's top
+    const play = document.getElementById('play'), primary = play?.closest('.launch-primary');
+    const back = () => ipcRenderer.invoke('orre:back');
+    const end = async () => {
+      const { on, list: [last] } = await ipcRenderer.invoke('orre:autosaves', game.id).catch(() => ({ list: [] }));
+      sheet('End the game?', [make('p', { textContent: last && on ? `What you did since your last save is lost.\nLast auto save: ${[last.place, when(last.savedAt)].filter(Boolean).join(', ')}.` : "What you haven't saved in the game is lost." })],
+      [{ text: 'Cancel', act() {} }, { text: 'End game', main: true, act: () => ipcRenderer.invoke('orre:over') }], () => {});
+    };
+    const railBack = make('button', { type: 'button', className: 'nav-tab orre-back', onclick: back });
+    railBack.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4L16 10z"/></svg><span>Game</span>';
+    rail?.prepend(railBack);
+    const waiting = make('div', { className: 'orre-waiting' }, make('button', { type: 'button', className: 'play', textContent: 'Back to game', onclick: back }),
+      make('button', { type: 'button', className: 'orre-end', textContent: 'End game', onclick: end }), make('small', {}));
+    primary?.after(waiting);
+    let game = { paused: false, used: false };
+    const showGame = state => {
+      game = state;
+      root.classList.toggle('orre-paused', state.paused);
+      waiting.lastChild.textContent = `${state.name} is paused. Settings you change now count from its next start.`;
+    };
+    ipcRenderer.on('orre:game', (_event, state) => showGame(state));
+    const asked = ipcRenderer.invoke('orre:game').then(state => { showGame(state); return state; });
+    addEventListener('click', event => {
+      if (!game.used || game.paused || !event.target.closest?.('#play, #play-menu button')) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      sheet('Open OrreiOS again to play', [make('p', { textContent: "iPhone doesn't let an app start a second game by itself. OrreiOS closes now. Tap its icon again and the game starts right away." })],
+        [{ text: 'Cancel', act() {} }, { text: 'Close OrreiOS', main: true, act: () => ipcRenderer.invoke('orre:close') }], () => {});
+    }, true);
+    // and here it starts
+    asked.then(async state => {
+      for (let i = 0; state.playNext && play && i < 100; i++) {
+        await wait(100);
+        if (!play.disabled && document.getElementById('page-home')?.classList.contains('ready-mode')) return play.click();
+      }
+    }, () => {});
+
+    // The Pokédex shows no Pokémon when its list came while another page was open. A phone reads for seconds, so that is
+    // soon done: the first one is picked when the page shows again
+    const dex = document.getElementById('page-pokedex');
+    if (dex) new MutationObserver(() => {
+      if (!dex.hidden && !dex.querySelector('#pokedex-list .selected')) dex.querySelector('#pokedex-list button')?.click();
+    }).observe(dex, { attributes: true, attributeFilter: ['hidden'] });
+
+    // The auto saves, under the player's own saves: each can be kept as a save of its own, or deleted
+    const savesPage = document.getElementById('page-saves'), ownSaves = savesPage?.querySelector('.save-slots');
+    if (ownSaves) {
+      const box = make('input', { type: 'checkbox' }), rowsOf = make('div', { className: 'save-slot-list', role: 'list' }), note = make('p', { className: 'helper', role: 'status' });
+      const title = make('h2', { className: 'group-title orre-auto', textContent: 'Auto saves' });
+      const label = make('label', { className: 'switch' }, make('span', {}, make('strong', { textContent: 'Auto save' }),
+        make('small', { textContent: 'The game saves by itself as you play, and when you leave. Auto saves have places of their own and never go over your saves. A change counts from the next start of the game.' })), box, make('i', {}));
+      ownSaves.after(title, make('div', { className: 'settings-group orre-auto' }, label, rowsOf, note));
+      const chosen = () => document.querySelector('.game-tab[aria-pressed="true"]')?.dataset.game || 'colosseum';
+      const act = async (channel, id, ...args) => {
+        try { const answer = await ipcRenderer.invoke(channel, id, ...args); if (id === chosen()) showAuto(answer); return answer; }
+        catch (error) { note.textContent = error.message.replace(/^.*?Error: /, ''); return null; }
+      };
+      const showAuto = ({ game: id, on, list, playing, damaged }) => {
+        box.checked = on;
+        note.textContent = [list.length ? '' : on ? 'None yet. The first one comes a minute or so into the game.' : 'Off, and none are kept.',
+          list.length && playing ? 'End the game to keep one as a save.' : '',
+          damaged.length ? `Save ${damaged.join(' and ')} could not be read once, so its newest auto save took its place. The old file is under Restore a backup, as Backup.` : ''].filter(Boolean).join(' ');
+        rowsOf.replaceChildren(...list.map(each => {
+          const keep = make('button', { type: 'button', className: 'subtle', textContent: 'Keep', disabled: playing, onclick: async () => {
+            keep.disabled = true;
+            const answer = await act('orre:autosave-keep', id, each.slot, each.id);
+            if (!answer) return;
+            note.textContent = `Kept as save ${answer.kept}. It is yours now: auto saves never go over it.`;
+            if (typeof sync === 'function') sync();   // (the launcher's own list, above)
+          } });
+          const remove = make('button', { type: 'button', className: 'subtle danger', textContent: 'Delete', onclick: () => sheet('Delete this auto save?', [make('p', { textContent: `${each.place || 'Auto save'}, ${when(each.savedAt)}. Your own saves stay as they are.` })],
+            [{ text: 'Cancel', act() {} }, { text: 'Delete', main: true, act: () => act('orre:autosave-delete', id, each.slot, each.id) }], () => {}) });
+          const row = make('div', { className: 'save-slot' }, make('span', { className: 'save-slot-number', textContent: String(each.slot) }),
+            make('div', { className: 'save-slot-text' }, make('strong', { textContent: each.place || 'Auto save' }),
+              make('small', { textContent: [each.trainer, long(each.played), when(each.savedAt)].filter(Boolean).join(' · ') })),
+            make('div', { className: 'save-slot-actions' }, keep, remove));
+          row.setAttribute('role', 'listitem');
+          return row;
+        }));
+      };
+      box.onchange = () => act('orre:autosaves-on', chosen(), box.checked);
+      const lookAgain = () => {
+        if (!savesPage.hidden) act('orre:autosaves', chosen());
+      };
+      new MutationObserver(lookAgain).observe(savesPage, { attributes: true, attributeFilter: ['hidden'] });
+      new MutationObserver(lookAgain).observe(document.getElementById('save-slot-list'), { childList: true });   // (one was deleted, or made)
+      for (const tab of document.querySelectorAll('.game-tab')) new MutationObserver(lookAgain).observe(tab, { attributes: true, attributeFilter: ['aria-pressed'] });   // (the other game's)
+      ipcRenderer.on('orre:game', lookAgain);
+      addEventListener('focus', lookAgain);
+      lookAgain();
+    }
+
+    // Battle Revolution's and the 3DS games' models come made, from Orre Launcher on a computer (models.js): one row for
+    // them in Settings and in the guide, in place of the disc and the ROM it makes them from
+    const rows = [];
+    for (const [id, inside] of [['pbr-row', 'path-row'], ['guide-source-pbr', 'guide-source chosen']]) {
+      const before = document.getElementById(id);
+      if (!before) continue;
+      const note = make('span', { className: 'small-path' }), button = make('button', { type: 'button', className: 'subtle', textContent: 'Import' });
+      const row = make('div', { className: `${inside} orre-models` }, make('div', {}, make('strong', { textContent: 'Pokémon models file' }), note), make('div', { className: 'actions' }, button));
+      before.before(row);
+      rows.push({ note, button });
+      button.onclick = bringModels;
+    }
+    const guideNote = document.querySelector('#guide-page-models > .guide-note');
+    if (guideNote) guideNote.textContent = 'Models are made by Orre Launcher on a computer, from your own disc and ROM. Change any of this under Settings → Later generations → Pokémon models.';
+    const say = (text, busy) => { for (const row of rows) { row.note.textContent = text; row.button.disabled = Boolean(busy); } };
+    const showModels = have => say(have.battleRevolution || have.ds ? `Ready: ${have.battleRevolution} from Battle Revolution, ${have.ds} from the 3DS games.`
+      : 'Models, icons and cries made by Orre Launcher on your computer, in one zip file. Until then, later Pokémon are Substitute dolls.');
+    async function bringModels() {
+      try {
+        say('Choosing…', true);
+        const have = await ipcRenderer.invoke('orre:bring-models');
+        showModels(have || await ipcRenderer.invoke('orre:models'));
+        if (have) sheet('Models are ready', [make('p', { textContent: `${have.battleRevolution} from Battle Revolution and ${have.ds} from the 3DS games. Turn on the generations you want under Settings, Later generations.` })],
+          [{ text: 'OK', main: true, act: () => location.reload() }], () => location.reload());
+      } catch (error) { say(error.message.replace(/^.*?Error: /, '')); }
+    }
+    ipcRenderer.on('orre:models-part', (_event, part) => say(`Unpacking: ${Math.round(part * 100)}%. Keep OrreiOS open.`, true));
+    if (rows.length) ipcRenderer.invoke('orre:models').then(showModels, () => {});
+    // The keyboard's page over the game is the live stats here (host/touch.c)
+    const stats = document.getElementById('overlay')?.closest('label');
+    if (stats) {
+      stats.querySelector('strong').textContent = 'Live stats';
+      stats.querySelector('small').textContent = "Frame rate, frame times, memory, battery and heat over the game. EDIT in the game moves and resizes them, or shows the frame rate alone.";
+    }
+  });
+})();

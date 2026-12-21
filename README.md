@@ -31,7 +31,7 @@ The Battle Revolution and Ultra Sun models can't be made on a phone. Make them w
 
 ## If something breaks
 
-Open Files, then OrreiOS. Attach `launcher-log.txt`, `log.txt` and anything in `colo-port/crashes` to an issue, and say what you were doing when it happened.
+Tap Report in the launcher's bottom bar. It saves one text file in Files > OrreiOS > Reports with your iPhone's model, the game logs and any crash reports, and opens it so you can share it. Attach it to an issue and say what you were doing when it happened.
 
 ## Good to know
 
@@ -39,8 +39,18 @@ Open Files, then OrreiOS. Attach `launcher-log.txt`, `log.txt` and anything in `
 - Deleting the app deletes your saves. Install updates over the old version instead.
 - Want to use the Android version? See [OrreDROID](https://github.com/ThConMan/OrreDROID).
 
+## Source code
+
+All of it is here, under the MIT license (see `LICENSE`). The libraries in `ext/` that come from other projects, such as mGBA, keep their own licenses.
+
+- `ios/app/OrreiOS.m` is the iPhone app. `ios/launcher/` lets Orre Launcher run on the phone. `host/ios.c` starts the game.
+- Everything else is the PC port OrreiOS is built from. `docs/PORT.md` is its own README and `docs/DEVELOPMENT.md` explains how it works.
+- `docs/IPHONE.md` explains how the iPhone build is made.
+
+No game data is in this repository, and none can be built without your own discs.
+
 ## Credits
 
-The games' PC port and Orre Launcher are by the [Orre Launcher](https://github.com/chasem-dev/orre-launcher) developers. OrreiOS is the iPhone side of that work: the app, the touch controls, the save slots and the changes the phone needed.
+The PC port of both games is by Chase ([chasem-dev](https://github.com/chasem-dev), SoftwareAura), with help from its other contributors. It compiles the [pkmn-colosseum](https://github.com/dougchansan/pkmn-colosseum) decompilation and draws with [sms-pc-port](https://github.com/chasem-dev/sms-pc-port)'s renderer, and [Orre Launcher](https://github.com/chasem-dev/orre-launcher) is Chase's too. OrreiOS is the iPhone side of that work: the app, the touch controls, the save slots and the changes the phone needed. Chase asked for it to be open source.
 
-OrreiOS is an unofficial port. It isn't made or endorsed by the Orre Launcher developers, so please report problems here, not to them. Not affiliated with Nintendo, Game Freak, Creatures or The Pokémon Company either.
+OrreiOS isn't an official Orre Launcher release, so please report problems here, not to Chase. Not affiliated with Nintendo, Game Freak, Creatures or The Pokémon Company.
