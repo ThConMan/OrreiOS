@@ -43,4 +43,4 @@ Open Files, then OrreiOS. Attach `launcher-log.txt`, `log.txt` and anything in `
 
 The games' PC port and Orre Launcher are by the [Orre Launcher](https://github.com/chasem-dev/orre-launcher) developers. OrreiOS is the iPhone side of that work: the app, the touch controls, the save slots and the changes the phone needed.
 
-Not affiliated with Nintendo, Game Freak, Creatures or The Pokémon Company.
+OrreiOS is an unofficial port. It isn't made or endorsed by the Orre Launcher developers, so please report problems here, not to them. Not affiliated with Nintendo, Game Freak, Creatures or The Pokémon Company either.
