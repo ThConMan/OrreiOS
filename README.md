@@ -16,16 +16,20 @@ Pokémon Colosseum and Pokémon XD: Gale of Darkness on iPhone, with everything 
 ## What you need
 
 - An iPhone on iOS 16 or newer.
-- A way to sideload an unsigned `.ipa`, such as AltStore, SideStore or Sideloadly.
+- A way to install an `.ipa`: AltStore, SideStore, Sideloadly, a signing service like Signulous, or your own certificate. Any of them works.
 - Your own copy of the games as `.iso` files: Colosseum (USA, GC6E01) and XD (USA, GXXE01). No game files come with the app.
 
 ## Installing
 
 1. Download the latest `OrreiOS-x.x.ipa` from Releases.
-2. Sideload it.
+2. Install it the way you normally sign apps.
 3. Open it, tap Play and pick your disc in Files.
 
 To update, install the new version over the old one. Deleting the app deletes your saves with it.
+
+Extra memory (optional): if the way you sign has an Increased Memory Limit option, turn it on for OrreiOS. It gives the game more room, which helps most on iOS 27. If yours doesn't have one, it still works.
+
+On iOS 27 or one of the newest iPhones? Use the [0.6.5 test build](https://github.com/ThConMan/OrreiOS/releases/tag/v0.6.5). It fills the whole screen and fixes the crash at Play on iOS 27. Tell us how it went in [issue #1](https://github.com/ThConMan/OrreiOS/issues/1).
 
 The Battle Revolution and Ultra Sun models can't be made on a phone. Make them with Orre Launcher on a PC from your own discs, then import them in the launcher.
 
