@@ -27,7 +27,7 @@ Pokémon Colosseum and Pokémon XD: Gale of Darkness on iPhone, with everything 
 
 To update, install the new version over the old one. Deleting the app deletes your saves with it.
 
-The Battle Revolution and Ultra Sun models can't be made on a phone. Make them with Orre Launcher on a PC, or grab `OrreiOS Models.zip` from Releases, and import them in the launcher.
+The Battle Revolution and Ultra Sun models can't be made on a phone. Make them with Orre Launcher on a PC from your own discs, then import them in the launcher.
 
 ## If something breaks
 
