@@ -1,0 +1,106 @@
+{
+ "releases": [
+  {
+   "version": "0.7.1",
+   "date": "2026-12-23",
+   "title": "Smoother shadows",
+   "app": [
+    "What's new now lists every OrreiOS update, and the Orre Launcher changes that matter on a phone. New notes show up there without updating the app."
+   ],
+   "games": [
+    "Smoother shadows. The edges of characters' shadows are soft now instead of jagged, so they flicker less while you run. Both games, at every graphics setting."
+   ]
+  },
+  {
+   "version": "0.7.0",
+   "date": "2026-12-23",
+   "title": "Orre Launcher's newer features",
+   "app": [
+    "Text size. A slider for the launcher's text, in Settings → Launcher.",
+    "A bigger story editor. Write battle quotes, make opponents shiny, and edit chests, shops and TMs.",
+    "Choose your hero's pronouns. He, She or They, under Customize, changes how people talk about your hero.",
+    "Randomizer spoiler lists open inside the launcher, with search.",
+    "Online battles need the same version on both sides. This version can battle phones that have this update and PCs on Orre's Beta, but not PCs on the regular Orre Launcher 0.7.1 yet.",
+    "Game Mode should turn on when you open the app, on iOS 18 or newer."
+   ],
+   "games": [
+    "Pokémon follow you. A Pokémon from your party can walk behind you, in both games. Turn it on in Settings → Gameplay. The first time, the app takes about a minute to get them ready.",
+    "The Items pocket holds 100 kinds of item, up from 20 in Colosseum and 30 in XD.",
+    "Nature mints. The vitamin shops in Agate Village (Colosseum) and Phenac City (XD) sell mints that change a Pokémon's nature. On by default, with a switch in Settings → Gameplay.",
+    "The Game Corner. Buy coins, play the slots and trade for TMs and Poké Balls at Realgam Tower.",
+    "Choose MOVES in your party to teach a Pokémon a level-up move for free.",
+    "Bag space for 184 different TMs, with their real descriptions.",
+    "Smarter trainers, No-trade evolutions and Ability-free mode are new choices in Settings. They start turned off.",
+    "Shadow Pokémon in Colosseum save 80% of the EXP they earn for purification, as they do in XD.",
+    "The summary screen shows the stat a nature raises in red and the one it lowers in blue.",
+    "In Colosseum, hold B to speed up text, as in XD.",
+    "Feebas evolves into Milotic at level 20.",
+    "Fixed the game stopping after a few hours, most often when left at the title screen.",
+    "Fixed a crash when entering the shop at Outskirt Stand in Colosseum.",
+    "Fixed online co-op losing key items or story flags when both players picked things up at the same time.",
+    "Fixed XD's Shadow Monitor crashing when sorted by location with a Shadow Pokémon in PC box 9 or later."
+   ]
+  },
+  {
+   "version": "0.6.9",
+   "date": "2026-12-22",
+   "title": "Smoother movement",
+   "app": [],
+   "games": [
+    "Fixed the stutter while moving: the game now keeps in step with the screen."
+   ]
+  },
+  {
+   "version": "0.6.8",
+   "date": "2026-12-22",
+   "title": "HD texture fix",
+   "app": [],
+   "games": [
+    "Fixed a dark line through some effects with HD textures on, such as Confusion's ring."
+   ]
+  },
+  {
+   "version": "0.6.7",
+   "date": "2026-12-22",
+   "title": "Black floor fix",
+   "app": [],
+   "games": [
+    "Fixed floors turning black with FSR or NIS upscaling."
+   ]
+  },
+  {
+   "version": "0.6.6",
+   "date": "2026-12-21",
+   "title": "Newest iPhones",
+   "app": [
+    "The game fills the whole screen on the newest iPhones, like the iPhone Duo.",
+    "Fixed Finish HD setup stopping right away. It also continues where it left off if the download gets cut off.",
+    "The app asks iOS for more memory. If the way you sign has an Increased Memory Limit option, turn it on."
+   ],
+   "games": [
+    "Fixed the crash at Play on iOS 27."
+   ]
+  },
+  {
+   "version": "0.6.3",
+   "date": "2026-12-21",
+   "title": "Reports and updates",
+   "app": [
+    "A Report button. It saves one text file with the logs and crash reports, to send when something goes wrong. None of your saves are in it.",
+    "An Update tab. It shows up next to Play when a new OrreiOS is out.",
+    "Touch controls go away when a controller connects, and come back when you touch the screen.",
+    "Fixed Play doing nothing and menus staying open on iOS 16."
+   ],
+   "games": []
+  },
+  {
+   "version": "0.6.2",
+   "date": "2026-12-21",
+   "title": "XD crash fix",
+   "app": [],
+   "games": [
+    "Fixed XD crashing at the battle simulation after its opening."
+   ]
+  }
+ ]
+}
