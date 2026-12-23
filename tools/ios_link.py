@@ -197,11 +197,11 @@ def window_check(exe, tool, objects):
             if line.endswith(':') and not line.startswith(' '): current = line[:-1]
             m = re.match(r'^Relocation information \((\S+)\)', line)
             if m: section = m[1]
-            if '_colo_window' in line and 'GOT' not in line.split('_colo_window')[0]:   # (GOTLDP, GOTLDPOF: the slot's page and place)
+            if re.search(r'_colo_window\b', line) and 'GOT' not in line.split('_colo_window')[0]:   # (GOTLDP, GOTLDPOF: the slot's page and place)
                 bad.append('%s %s: %s' % (os.path.basename(current or '?'), section, ' '.join(line.split())))
     if bad: raise SystemExit('colo_window used other than through its GOT slot:\n  ' + '\n  '.join(bad[:20]))
     info = subprocess.run([tool + 'llvm-objdump', '--macho', '--dyld-info', exe], capture_output=True, text=True, errors='replace').stdout
-    binds = [l for l in info.splitlines() if '_colo_window' in l]
+    binds = [l for l in info.splitlines() if re.search(r'_colo_window\b', l)]
     if len(binds) != 1 or '__got' not in binds[0] or 'weak import' not in binds[0]: raise SystemExit('colo_window is not one weak GOT import: ' + '; '.join(binds))
     print('colo_window: one weak GOT import, used only through it (%d objects)' % len(objects))
 

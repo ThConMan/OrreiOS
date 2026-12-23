@@ -41,6 +41,11 @@ void setSwapInterval(int vsync);
 // when a few milliseconds go unseen (a pause menu, a stage loading).
 void savePipelineCacheSoon();
 
+// The video memory textures go to (the largest device-local heap): the driver's budget for this process and what the
+// process uses of it, in bytes, as of a recent present. False before a frame was shown, after the device was lost, or
+// with glvk not running. Any thread: the HD texture pack keeps under it (gx_hires.cpp).
+bool videoMemory(uint64_t* budget, uint64_t* used);
+
 // "NVIDIA GeForce GTX 1060 6GB" and similar, for logs.
 const char* deviceName();
 

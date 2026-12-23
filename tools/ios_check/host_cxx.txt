@@ -110,3 +110,5 @@ mp_world
 mp_world_sent
 mp_world_seq
 port_gc_adapter_sdl_ignore
+colo_pad_moving
+colo_window_focused

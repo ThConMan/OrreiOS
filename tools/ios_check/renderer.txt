@@ -1216,3 +1216,7 @@ volkLoadDevice
 volkLoadDeviceTable
 volkLoadInstance
 volkLoadInstanceOnly
+GXPC_GamePointer
+GXPC_GameClick
+sms_gx_window_native
+sms_gx_window_thread
