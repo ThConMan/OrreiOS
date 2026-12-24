@@ -1,6 +1,21 @@
 {
  "releases": [
   {
+   "version": "0.7.4",
+   "date": "2026-12-23",
+   "title": "Smoother on 120 Hz iPhones, steadier shadows",
+   "app": [
+    "The button prompts picture in Settings fits narrow phones."
+   ],
+   "games": [
+    "Evened out how long each frame stays up on iPhones and iPads with a 120 Hz screen, so running shouldn't stutter.",
+    "Fixed shadows on floors and carpets flickering while you run indoors, such as at the desk in Phenac City's Pokémon Center. Both games.",
+    "The sound of movies no longer crackles when a movie is slow to play.",
+    "Moving through the in-game Settings no longer makes the game and its sound pause at each press.",
+    "Continue no longer lists an empty save left by a new game you never saved in. Your saves are untouched."
+   ]
+  },
+  {
    "version": "0.7.3",
    "date": "2026-12-23",
    "title": "Smoother running for your hero",

@@ -29,6 +29,9 @@ static struct {
     int own;                   /* and each tick has a refresh of its own (not 120 fps on a 60 Hz screen) */
     int alone;                 /* COLO_SCREEN_CLOCK=0: never follow it (testing) */
     int64_t last_done;
+    double tick;               /* how long a frame should be on for, following; 0 otherwise */
+    int64_t last_shown;
+    int shown, uneven;         /* counted for the log, where the screen says when it showed a frame (iPhone) */
     int frames, repeated, missed;   /* counted for the log: frames done, refreshes that had no new one where the
                                      * frame before had one of its own, frames another replaced before a refresh */
 } dc = { .mu = PTHREAD_MUTEX_INITIALIZER };
@@ -87,6 +90,19 @@ void colo_display_frame_done(int64_t t, double want)
     pthread_mutex_unlock(&dc.mu);
 }
 
+/* the screen says it showed a frame at t: one after another, each a tick after the last */
+void colo_display_shown(int64_t t)
+{
+    pthread_mutex_lock(&dc.mu);
+    const int64_t on = t - dc.last_shown;
+    if (dc.last_shown && dc.tick > 0 && on > 0 && on < 100000000) {
+        dc.shown++;
+        if (fabs((double)on - dc.tick) > dc.tick * 0.25) dc.uneven++;
+    }
+    dc.last_shown = t;
+    pthread_mutex_unlock(&dc.mu);
+}
+
 /* whether the clock follows the screen and each frame has a refresh of its own */
 int colo_display_following(void)
 {
@@ -108,11 +124,11 @@ static long dc_tick(int64_t last, long retrace, int ticks)
     dc.following = !dc.alone && whole >= 1 && ticks <= 2 && fabs(whole * p - (double)retrace) < retrace * 0.01 && age < DC_STALE && age > -DC_STALE;
     dc.own = dc.following && whole >= ticks;
     if (dc.following) {
-        tick = whole * p / ticks;
+        tick = dc.tick = whole * p / ticks;
         const double grid = tick < p ? tick : p, most = tick * DC_SLEW;
         const double off = remainder((double)(last - dc.seen[dc.n - 1]) + tick - dc.offset, grid);
         tick -= off > most ? most : off < -most ? -most : off;
-    }
+    } else dc.tick = 0;
     pthread_mutex_unlock(&dc.mu);
     return (long)tick;
 }
@@ -125,12 +141,13 @@ static int dc_count(int64_t t, int tell)
     if (t - since < every) return 0;
     since = t;
     pthread_mutex_lock(&dc.mu);
-    const int frames = dc.frames, repeated = dc.repeated, missed = dc.missed, following = dc.following;
+    const int frames = dc.frames, repeated = dc.repeated, missed = dc.missed, following = dc.following, shown = dc.shown, uneven = dc.uneven;
     const double period = dc.period;
-    dc.frames = dc.repeated = dc.missed = 0;
+    dc.frames = dc.repeated = dc.missed = dc.shown = dc.uneven = 0;
     pthread_mutex_unlock(&dc.mu);
     if (!tell || !frames) return 0;
     colo_log("screen: %.2f Hz, %s; %d frames: %d late, %d left out\n", period > 0 ? 1e9 / period : 0.0,
              following ? "followed" : "not followed", frames, repeated, missed);
+    if (shown) colo_log("screen: %d frames shown, %d for longer or shorter than the rest\n", shown, uneven);
     return 1;
 }

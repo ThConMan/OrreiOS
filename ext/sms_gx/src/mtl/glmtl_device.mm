@@ -23,11 +23,19 @@ extern "C" void objc_autoreleasePoolPop(void*);
 #if TARGET_OS_IPHONE
 // The game's clock follows the screen (host/displayclock.h): it hears of each refresh, and of each frame drawn.
 #import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
 #include <time.h>
 extern "C" void colo_display_refresh(int64_t t);
 extern "C" void colo_display_frame_done(int64_t t, double want);
+extern "C" void colo_display_shown(int64_t t);
 extern "C" int colo_display_following(void);
 extern "C" int colo_fps(void);
+
+// A 120 Hz screen refreshes twice for each frame of 60, though the display link asked for 60 tells of only one of the two.
+// A frame done near the middle of the link's refresh was done right at the other: shown now before it and now after, it
+// stayed on for one, two or three refreshes and running people stuttered (tools/promotion_test.c). So there frames are
+// done a quarter of the way, between two refreshes, and each stays on for its whole time.
+static std::atomic<bool> s_fastScreen{false};
 
 // CACurrentMediaTime's seconds in CLOCK_MONOTONIC's nanoseconds, which count the device's sleep too
 static int64_t monotonicAt(double media) {
@@ -63,6 +71,7 @@ static int64_t monotonicAt(double media) {
 + (void)start {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{ s_fastScreen = UIScreen.mainScreen.maximumFramesPerSecond >= 100; });
         NSThread* t = [[NSThread alloc] initWithTarget:[OrreScreenClock new] selector:@selector(run) object:nil];
         t.name = @"Orre screen clock";
         t.qualityOfService = NSQualityOfServiceUserInteractive;
@@ -441,13 +450,26 @@ void present() {
                                                                    g_backbuffer->h != drawable.texture.height);
 #if !TARGET_OS_SIMULATOR   /* (whose Metal does not say when a frame was shown) */
                 s_unshown++;
-                [drawable addPresentedHandler:^(id<MTLDrawable>) { s_unshown--; }];
-#endif
-                [mainCmd() presentDrawable:drawable];
+                [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+                    s_unshown--;
 #if TARGET_OS_IPHONE
-                [mainCmd() addCompletedHandler:^(id<MTLCommandBuffer> cb) {
-                    if (cb.GPUEndTime > 0) colo_display_frame_done(monotonicAt(cb.GPUEndTime), 0.45);
+                    if (d.presentedTime > 0) colo_display_shown(monotonicAt(d.presentedTime));
+#endif
                 }];
+#endif
+#if TARGET_OS_IPHONE
+                // (3 ms less than the frame before's sixtieth, or a 60 Hz screen could wait one refresh too many. Not with two
+                // frames waiting already, so a slow moment's wait doesn't stay, nor with the game sped up)
+                const bool fast = s_fastScreen && colo_fps() < 120;
+                if (fast && colo_display_following() && s_unshown.load() < 3 && now - lastPresent > 0.012)
+                    [mainCmd() presentDrawable:drawable afterMinimumDuration:1.0 / 60 - 0.003];
+                else [mainCmd() presentDrawable:drawable];
+                const double want = fast ? 0.25 : 0.45;
+                [mainCmd() addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+                    if (cb.GPUEndTime > 0) colo_display_frame_done(monotonicAt(cb.GPUEndTime), want);
+                }];
+#else
+                [mainCmd() presentDrawable:drawable];
 #endif
                 lastPresent = now;
             }
