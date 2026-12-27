@@ -33,7 +33,7 @@ The Battle Revolution and Ultra Sun models can't be made on a phone. Make them w
 
 ## If something breaks
 
-Tap Report in the launcher's bottom bar, say what went wrong and what you were doing, and tap Send. Your iPhone's model, the names of the files in OrreiOS's folder, the logs and any crash reports go with it, never your saves. You get a short code to mention if you ask about it, and the report is deleted after 90 days. Save a file makes a text file in Files > OrreiOS > Reports instead, to attach to an issue.
+Tap Report in the launcher's bottom bar, say what went wrong and what you were doing, add up to 3 pictures or clips if they help, and tap Send. Your iPhone's model, the names of the files in OrreiOS's folder, the logs and any crash reports go with it, never your saves. You get a short code to mention if you ask about it, and the report is deleted after 90 days, pictures and clips after 14. Save a file makes a text file in Files > OrreiOS > Reports instead, to attach to an issue.
 
 ## Good to know
 
