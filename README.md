@@ -55,4 +55,6 @@ No game data is in this repository, and none can be built without your own discs
 
 The PC port of both games is by Chase ([chasem-dev](https://github.com/chasem-dev), SoftwareAura), with help from its other contributors. It compiles the [pkmn-colosseum](https://github.com/dougchansan/pkmn-colosseum) decompilation and draws with [sms-pc-port](https://github.com/chasem-dev/sms-pc-port)'s renderer, and [Orre Launcher](https://github.com/chasem-dev/orre-launcher) is Chase's too. OrreiOS is the iPhone side of that work: the app, the touch controls, the save slots and the changes the phone needed. Chase asked for it to be open source.
 
+**Thanks to jorenmartijn**, whose Orre Bug Tracker inspired the log search and statuses we use to sort through your bug reports.
+
 OrreiOS isn't an official Orre Launcher release, so please report problems here, not to Chase. Not affiliated with Nintendo, Game Freak, Creatures or The Pokémon Company.
