@@ -300,7 +300,7 @@ ipcMain.handle('orre:screen', (_event, way) => {
   return screen();
 });
 
-// --- A problem report: one text file in Reports/ in the player's folder in Files, which then opens on it. The iPhone,
+// --- A problem report, sent (problem.js) or as a text file in Reports/ in the player's folder in Files. The iPhone,
 // the app, the game's log (this run's and the one before), the newest crash reports. Nothing from the saves
 const APP_VERSION = process.env.ORRE_APP_VERSION || '';
 function tail(file, count) {
@@ -310,9 +310,7 @@ function tail(file, count) {
     return text.slice(-2e6).split('\n').slice(-count).join('\n');
   } catch (_) { return '(no file)'; }
 }
-ipcMain.handle('orre:report', () => {
-  const stamp = new Date(), two = n => String(n).padStart(2, '0');
-  const name = `OrreiOS-report-${stamp.getFullYear()}${two(stamp.getMonth() + 1)}${two(stamp.getDate())}-${two(stamp.getHours())}${two(stamp.getMinutes())}${two(stamp.getSeconds())}.txt`;
+function reportText(stamp) {
   const lines = [`OrreiOS problem report, ${stamp.toString()}`, `version ${APP_VERSION || '(unknown)'}`, '',
     '== iPhone ==', `${process.env.ORRE_DEVICE || '(unknown model)'}, iOS ${process.env.ORRE_SYSTEM || '?'}`,
     `memory ${Math.round(require('node:os').totalmem() / 2 ** 20)} MB, ${Math.round(require('node:os').freemem() / 2 ** 20)} MB free`, '',
@@ -328,12 +326,23 @@ ipcMain.handle('orre:report', () => {
     .map(each => ({ each, at: fs.statSync(path.join(crashes, each)).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, 3);
   if (!found.length) lines.push('(none)');
   for (const { each } of found) lines.push(`-- ${each}`, tail(path.join(crashes, each), 600));
+  return lines.join('\n') + '\n';
+}
+ipcMain.handle('orre:report', () => {
+  const stamp = new Date(), two = n => String(n).padStart(2, '0');
+  const name = `OrreiOS-report-${stamp.getFullYear()}${two(stamp.getMonth() + 1)}${two(stamp.getDate())}-${two(stamp.getHours())}${two(stamp.getMinutes())}${two(stamp.getSeconds())}.txt`;
   const folder = path.join(FILES, 'Reports');
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, name);
-  fs.writeFileSync(file, lines.join('\n') + '\n');
+  fs.writeFileSync(file, reportText(stamp));
   host.say({ files: file });   // Files opens on it, to share it from there
   return name;
+});
+
+ipcMain.handle('orre:report-send', async (_event, about) => {
+  const said = String(about?.said || '').trim(), who = String(about?.who || '').trim();
+  if (!said) throw new Error('Say what went wrong first.');
+  return require('./problem').send({ app: 'OrreiOS', version: APP_VERSION, said, who, text: reportText(new Date()) });
 });
 
 // --- A new OrreiOS on its GitHub releases page: a quiet Update tab says so (page.js); Get it opens the release
