@@ -342,8 +342,9 @@ ipcMain.handle('orre:report', () => {
 ipcMain.handle('orre:report-send', async (_event, about) => {
   const said = String(about?.said || '').trim(), who = String(about?.who || '').trim();
   if (!said) throw new Error('Say what went wrong first.');
-  return require('./problem').send({ app: 'OrreiOS', version: APP_VERSION, said, who, text: reportText(new Date()) });
+  return require('./problem').send({ app: 'OrreiOS', version: APP_VERSION, said, who, files: Number(about?.files) || 0, text: reportText(new Date()) });
 });
+ipcMain.handle('orre:report-file', (_event, { id, key, bytes }) => require('./problem').sendFile({ app: 'OrreiOS', id: String(id), key: String(key || ''), bytes }));
 
 // --- A new OrreiOS on its GitHub releases page: a quiet Update tab says so (page.js); Get it opens the release
 let appRelease = null;
