@@ -342,8 +342,27 @@ ipcMain.handle('orre:report', () => {
 ipcMain.handle('orre:report-send', async (_event, about) => {
   const said = String(about?.said || '').trim(), who = String(about?.who || '').trim();
   if (!said) throw new Error('Say what went wrong first.');
-  return require('./problem').send({ app: 'OrreiOS', version: APP_VERSION, said, who, files: Number(about?.files) || 0, text: reportText(new Date()) });
+  const sent = await require('./problem').send({ app: 'OrreiOS', version: APP_VERSION, said, who, files: Number(about?.files) || 0, text: reportText(new Date()) });
+  if (sent.key) talks.keep(sent.id, sent.key, said);
+  return sent;
 });
+// What was said about the reports sent from here (talks.js). Looked at when the launcher opens and when the page asks,
+// but not while a game is on the screen
+const talks = require('./talks')(DATA, require('./problem'));
+const lookAtTalks = () => talks.refresh().then(() => require('./electron').send('orre:talks', [talks.list()])).catch(() => {});   // offline: next time
+setTimeout(lookAtTalks, 5000);
+ipcMain.handle('orre:talks', (_event, look) => { if (look && (paused || !playing())) lookAtTalks(); return talks.list(); });
+// What was typed there and not sent yet
+const TYPED = path.join(process.env.ORRE_DATA, 'typed.json');
+ipcMain.handle('orre:typed', (_event, now) => {
+  if (!now) { try { return JSON.parse(fs.readFileSync(TYPED, 'utf8')); } catch (_) { return {}; } }
+  fs.writeFileSync(`${TYPED}.new`, JSON.stringify(Object.fromEntries(Object.entries(now).filter(([, text]) => text))), { mode: 0o600 });
+  fs.renameSync(`${TYPED}.new`, TYPED);
+  return true;
+});
+ipcMain.handle('orre:talk-live', async (_event, id, typing) => { const now = await talks.live(String(id), typing === true); return now.changed ? { ...now, list: talks.list() } : now; });
+ipcMain.handle('orre:talk-read', (_event, id) => { talks.read(String(id)); return talks.list(); });
+ipcMain.handle('orre:talk-answer', async (_event, id, text) => { await talks.answer(String(id), String(text)); return talks.list(); });
 ipcMain.handle('orre:report-file', (_event, { id, key, bytes }) => require('./problem').sendFile({ app: 'OrreiOS', id: String(id), key: String(key || ''), bytes }));
 
 // --- A new OrreiOS on its GitHub releases page: a quiet Update tab says so (page.js); Get it opens the release

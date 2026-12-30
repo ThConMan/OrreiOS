@@ -126,7 +126,11 @@
     dialog.append(make('h2', { textContent: title }), make('div', { className: 'orre-sheet-body' }, ...content),
       make('div', { className: 'orre-sheet-buttons' }, ...buttons.map(({ text, act, main, stay }) =>
         make('button', { type: 'button', textContent: text, className: main ? 'primary' : 'secondary', onclick: () => stay ? act() : close(act) }))));
-    dialog.addEventListener('cancel', event => { event.preventDefault(); close(cancelled); });
+    dialog.addEventListener('cancel', event => {
+      if (event.target !== dialog) return;   // a file picker in it was backed out of, which says so here too
+      event.preventDefault();
+      close(cancelled);
+    });
     document.body.append(dialog);
     dialog.showModal();
     return { dialog, close };
@@ -162,13 +166,28 @@
     return new Uint8Array(await small.arrayBuffer());
   }
   // A problem report: sent to the developer, or saved as a text file to send some other way
+  // What was typed is kept until it is sent, however the sheet was closed, or the app
+  const typed = {};
+  const typedBefore = ipcRenderer.invoke('orre:typed').then(before => { for (const name in before) typed[name] ??= before[name]; }).catch(() => {});
+  let saving = 0;
+  const saveTyped = () => { clearTimeout(saving); saving = 0; ipcRenderer.invoke('orre:typed', typed).catch(() => {}); };
+  document.addEventListener('visibilitychange', () => { if (saving && document.visibilityState === 'hidden') saveTyped(); });
+  const keeping = (name, box) => {
+    box.value = typed[name] || '';
+    typedBefore.then(() => { box.value ||= typed[name] || ''; });
+    box.addEventListener('input', () => { typed[name] = box.value; saving ||= setTimeout(saveTyped, 300); });
+    return () => { typed[name] = box.value = ''; saveTyped(); };
+  };
+  let picked = [];   // (its pictures and clips, while the page is open)
   const problem = saveFile => {
     const said = make('textarea', { rows: 4, maxLength: 1000, placeholder: 'What went wrong, and what were you doing?' });
     const who = make('input', { type: 'text', maxLength: 40, placeholder: 'Your Discord name (optional)', autocapitalize: 'off', spellcheck: false });
     const about = "This sends what you write here, any pictures or clips you add, your device's details, the names of the files in the game folder, and the app and game logs with any crash reports to OrreiOS's developer. Your saves aren't sent. Reports are deleted after 90 days, pictures and clips after 14.";
     const note = make('p', { className: 'orre-note', textContent: about });
+    const saidSent = keeping('report', said);
+    keeping('who', who);
     let busy = false;
-    const files = [], MOST = 3, BIGGEST = 20 * 2 ** 20;
+    const files = picked, MOST = 3, BIGGEST = 20 * 2 ** 20;
     const list = make('div', { className: 'orre-files' });
     const choose = make('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
     const add = make('button', { type: 'button', className: 'orre-file', onclick: () => { if (!busy) choose.click(); } },
@@ -205,12 +224,134 @@
             try { await ipcRenderer.invoke('orre:report-file', { id, key, bytes: await forReport(file) }); }
             catch (error) { missed.push(`${file.name || `Number ${at + 1}`} wasn't sent: ${String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`); }
           }
-          shown.close(() => sheet('Report sent', [make('p', { textContent: `Thank you. Its code is ${id}, if you want to ask about it.` }), ...missed.map(textContent => make('p', { className: 'orre-note', textContent }))], [{ text: 'OK', main: true, act() {} }], () => {}));
+          saidSent();
+          picked = [];
+          ipcRenderer.invoke('orre:talks').then(gotReports).catch(() => {});
+          shown.close(() => sheet('Report sent', [make('p', { textContent: `Thank you. Its code is ${id}.${key ? ' If the developer writes back, you will see it here, under Report.' : ''}` }), ...missed.map(textContent => make('p', { className: 'orre-note', textContent }))], [{ text: 'OK', main: true, act() {} }], () => {}));
         } catch (error) {
           note.textContent = String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
         } finally { busy = false; }
       } }], () => {});
   };
+  // --- The reports sent from here, and what the developer and the player write to each other about them
+  const why = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  const STATUS = { new: 'Received', working: 'Being looked at', waiting: 'Waiting for your answer', fixed: 'Fixed', closed: 'Closed' };
+  let reports = [], news = null, talkOpen = null;
+  const gotReports = list => {
+    reports = Array.isArray(list) ? list : [];
+    const fresh = reports.filter(each => each.news && each.id !== talkOpen?.id);
+    document.querySelector('.orre-report-tab')?.classList.toggle('orre-news', fresh.length > 0);
+    news?.remove();
+    news = null;
+    if (fresh.length && !document.querySelector('dialog[open]')) {
+      const [first] = fresh, text = fresh.length > 1 ? `News about ${fresh.length} of your reports` : first.status === 'fixed' ? 'Your report was marked as fixed' : first.status === 'closed' ? 'Your report was closed' : 'The developer wrote to you about your report';
+      news = make('button', { type: 'button', className: 'orre-news-note', textContent: text, onclick: () => fresh.length > 1 ? myReports() : talk(first.id) });
+      document.body.append(news);
+    }
+    const now = talkOpen && reports.find(each => each.id === talkOpen.id);
+    if (now) talkOpen.show(now);
+  };
+  // **Bold** and *italic* in a message, as Discord has them (report-server's pages.js has the same).
+  // Made as elements around text, so nothing else in a message can be more than text
+  const MARK = /\*\*(\S|\S[^]*?\S)\*\*(?!\*)|(^|[^\w*])\*([^\s*]|[^\s*][^*]*?[^\s*])\*(?!\w)/;
+  const formatted = text => {
+    const found = MARK.exec(text);
+    if (!found) return [text];
+    const [all, bold, before = '', italic] = found;
+    return [text.slice(0, found.index) + before, make(bold ? 'b' : 'i', {}, ...formatted(bold ?? italic)), ...formatted(text.slice(found.index + all.length))];
+  };
+  const talk = id => {
+    const said = make('div', { className: 'orre-talk' });
+    said.setAttribute('role', 'log');
+    const text = make('textarea', { rows: 2, maxLength: 1000, placeholder: 'Write to the developer' });
+    const textSent = keeping(id, text);
+    const ABOUT = "Only you and OrreiOS's developer can read this. Don't send passwords. It is deleted with the report, 90 days after you sent it.";
+    const note = make('p', { className: 'orre-note', textContent: ABOUT });
+    const typing = make('div', { className: 'orre-typing', hidden: true }, make('i', {}), make('i', {}), make('i', {}));
+    typing.setAttribute('role', 'status');
+    typing.setAttribute('aria-label', 'The developer is typing');
+    const inView = () => (document.activeElement === text ? text : typing.hidden ? said.lastChild : typing)?.scrollIntoView({ block: 'nearest' });
+    // While it is open it asks every few seconds what is new, and says whether the player is typing
+    let typedAt = 0, busyAt = Date.now(), timer = 0, asking = false, again = false, closed = false;
+    const typingNow = () => Boolean(text.value.trim()) && Date.now() - typedAt < 5000;
+    const live = async () => {
+      clearTimeout(timer);
+      if (closed || document.visibilityState !== 'visible') return;   // (goes on when it is looked at again)
+      if (asking) { again = true; return; }
+      asking = true;
+      let wait = 3000;
+      try {
+        const now = await ipcRenderer.invoke('orre:talk-live', id, typingNow());
+        if (closed) return;
+        if (typing.hidden === Boolean(now.typing)) { typing.hidden = !now.typing; if (now.typing) inView(); }
+        if (now.typing || now.changed) busyAt = Date.now();
+        if (now.list) gotReports(now.list);
+        if (now.gone) { closed = true; note.textContent = 'This report was deleted.'; return; }
+        if (Date.now() - Math.max(busyAt, typedAt) > 300000) wait = 15000;
+      } catch (_) { wait = 10000; typing.hidden = true; } finally { asking = false; }
+      if (again) { again = false; wait = 0; }
+      timer = setTimeout(live, wait);
+    };
+    document.addEventListener('visibilitychange', live);
+    text.addEventListener('input', () => {
+      const before = typingNow();
+      typedAt = Date.now();
+      if (typingNow() !== before) live();
+    });
+    let count = -1, busy = false;
+    const show = report => {
+      status.textContent = `${STATUS[report.status] || report.status} · sent ${when(report.at)}`;
+      if (report.messages.length === count) return;
+      count = report.messages.length;
+      said.replaceChildren(make('div', { className: 'orre-mine' }, make('small', { textContent: 'Your report' }), make('p', { textContent: report.said })),
+        ...report.messages.map(({ ours, text, at }) => make('div', { className: ours ? 'orre-theirs' : 'orre-mine' }, make('small', { textContent: `${ours ? 'Developer' : 'You'} · ${when(at)}` }), make('p', {}, ...formatted(text)))));
+      inView();
+      ipcRenderer.invoke('orre:talk-read', id).then(gotReports).catch(() => {});
+    };
+    const status = make('p', { className: 'orre-note' });
+    const over = () => { closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', live); talkOpen = null; ipcRenderer.invoke('orre:talk-read', id).then(gotReports).catch(() => {}); };
+    sheet(`Report ${id}`, [status, said, typing, text, note], [{ text: 'Close', act: over }, { text: 'Send', main: true, stay: true, async act() {
+      if (busy) return;
+      if (!text.value.trim()) return text.focus();
+      busy = true;
+      note.textContent = 'Sending…';
+      try {
+        const list = await ipcRenderer.invoke('orre:talk-answer', id, text.value.trim());
+        textSent();
+        note.textContent = ABOUT;
+        gotReports(list);
+        live();
+      } catch (error) { note.textContent = why(error); } finally { busy = false; }
+    } }], over);
+    const report = reports.find(each => each.id === id);
+    talkOpen = { id, show };
+    news?.remove();
+    if (report) show(report);
+    live();
+  };
+  let newReport = () => {};
+  const myReports = () => {
+    let shown;
+    const rows = reports.map(each => {
+      const row = make('button', { type: 'button', className: 'orre-file orre-choice', onclick: () => shown.close(() => talk(each.id)) },
+        make('span', { textContent: each.said }), make('small', { textContent: `${each.news ? 'New · ' : ''}${STATUS[each.status] || each.status} · ${each.id} · ${when(each.at)}` }));
+      if (each.news) row.classList.add('orre-unread');
+      return row;
+    });
+    shown = sheet('Your reports', [make('div', { className: 'orre-files' }, ...rows)], [{ text: 'Close', act() {} }, { text: 'Report a problem', main: true, act: () => newReport() }], () => {});
+    ipcRenderer.invoke('orre:talks', true).catch(() => {});
+  };
+  ipcRenderer.on('orre:talks', (_event, list) => gotReports(list));
+  // Looked for once a minute, so that the dot comes by itself
+  let looked = Date.now();
+  const lookAgain = () => {
+    if (document.visibilityState !== 'visible' || !reports.length || talkOpen || Date.now() - looked < 15000) return;
+    looked = Date.now();
+    ipcRenderer.invoke('orre:talks', true).catch(() => {});
+  };
+  document.addEventListener('visibilitychange', lookAgain);
+  setInterval(lookAgain, 60000);
+
   const reply = (id, value) => reach('/answer', { method: 'POST', body: encode({ id, value }) });
 
   // the app picks and keeps a file itself; a browser sends it
@@ -268,7 +409,7 @@
     },
     save(about) {
       const name = make('input', { type: 'text', value: about.name, spellcheck: false, autocapitalize: 'off' });
-      const content = [make('p', { className: 'orre-note', textContent: 'Saved in the Files app, under OrreiOS, Exports.' }), name];
+      const content = [make('p', { className: 'orre-note', textContent: about.android ? 'Android asks where to keep it next.' : 'Saved in the Files app, under OrreiOS, Exports.' }), name];
       if (about.kinds.length > 1) {
         const kind = make('select', {}, ...about.kinds.map(each => make('option', { value: each.extension, textContent: each.name })));
         kind.onchange = () => { name.value = `${name.value.replace(/\.[^.]+$/, '')}.${kind.value}`; };
@@ -377,11 +518,12 @@
     const plain = error => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     const told = (title, text) => sheet(title, [make('p', { textContent: text })], [{ text: 'OK', main: true, act() {} }], () => {});
     // (the file goes in OrreiOS's folder in Files, which then opens on it)
-    const report = make('button', { type: 'button', className: 'nav-tab orre-extra',
-      onclick: () => problem(() => ipcRenderer.invoke('orre:report').catch(error => told("Couldn't make the report", plain(error)))) });
+    const report = make('button', { type: 'button', className: 'nav-tab orre-extra orre-report-tab', onclick: () => reports.length ? myReports() : newReport() });
+    newReport = () => problem(() => ipcRenderer.invoke('orre:report').catch(error => told("Couldn't make the report", plain(error))));
     report.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.8h7.2L15.5 6v11.2H5zM8 9h5M8 12h5M8 15h3"/></svg><span></span>';
     report.lastChild.textContent = 'Report';
     if (rail) { const screenTab = rail.querySelector('.orre-extra'); if (screenTab) screenTab.after(report); else rail.append(report); }
+    ipcRenderer.invoke('orre:talks').then(gotReports).catch(() => {});
     // A new OrreiOS on its releases page: a quiet Update tab with a dot, after Play. Nothing pops up. An iPhone app can't
     // replace itself, so Get it opens the release, to download the IPA and install it the way OrreiOS was installed
     const offer = release => {

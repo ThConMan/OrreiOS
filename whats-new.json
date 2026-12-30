@@ -1,6 +1,20 @@
 {
  "releases": [
   {
+   "version": "0.7.10",
+   "date": "2026-12-29",
+   "title": "Answers to your reports",
+   "app": [
+    "The developer can now write back about a problem you report from this version on. A dot on Report shows there is news, and you can answer there. Only you and the developer can read it.",
+    "Messages with the developer show up by themselves while the conversation is open, and three moving dots show when the developer is typing.",
+    "Backing out of Photos or Files no longer closes your report. What you typed is kept until you send it.",
+    "Online battles fits the screen, held upright or sideways."
+   ],
+   "games": [
+    "Colosseum no longer closes in a battle when a trainer's Pokémon knows Helping Hand, as in the Gallade battle."
+   ]
+  },
+  {
    "version": "0.7.9",
    "date": "2026-12-27",
    "title": "Pictures and clips in reports",

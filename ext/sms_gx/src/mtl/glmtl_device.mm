@@ -461,9 +461,12 @@ void present() {
                 // (3 ms less than the frame before's sixtieth, or a 60 Hz screen could wait one refresh too many. Not with two
                 // frames waiting already, so a slow moment's wait doesn't stay, nor with the game sped up)
                 const bool fast = s_fastScreen && colo_fps() < 120;
+#if !TARGET_OS_SIMULATOR   /* (whose Metal can't hold a frame back) */
                 if (fast && colo_display_following() && s_unshown.load() < 3 && now - lastPresent > 0.012)
                     [mainCmd() presentDrawable:drawable afterMinimumDuration:1.0 / 60 - 0.003];
-                else [mainCmd() presentDrawable:drawable];
+                else
+#endif
+                    [mainCmd() presentDrawable:drawable];
                 const double want = fast ? 0.25 : 0.45;
                 [mainCmd() addCompletedHandler:^(id<MTLCommandBuffer> cb) {
                     if (cb.GPUEndTime > 0) colo_display_frame_done(monotonicAt(cb.GPUEndTime), want);
