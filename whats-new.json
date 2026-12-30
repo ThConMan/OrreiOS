@@ -1,6 +1,21 @@
 {
  "releases": [
   {
+   "version": "0.7.11",
+   "date": "2026-12-30",
+   "title": "Simpler touch controls, and steadier 120 fps",
+   "app": [],
+   "games": [
+    "The touch controls' Edit menu is much simpler: one short row, plain names, and a line under each choice that says what it does.",
+    "Warp, Quit and Save slots now work by touch, and the buttons move out of the way while Warp is open.",
+    "A save that would be written over now needs a second tap.",
+    "At 120 fps, Wes and Rui no longer jerk back and forth while running after a slow moment.",
+    "At 120 fps, one slow moment no longer drops the game to 60 fps for seconds.",
+    "At 120 fps, fewer frames are skipped on large, sharp screens such as a foldable's inner screen, so movement is more even.",
+    "Colosseum's floors no longer turn dark or black with FSR or NIS. It happened on most iPhones in some quality modes."
+   ]
+  },
+  {
    "version": "0.7.10",
    "date": "2026-12-29",
    "title": "Answers to your reports",

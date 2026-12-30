@@ -31,6 +31,8 @@ static struct {
     int64_t last_done;
     double tick;               /* how long a frame should be on for, following; 0 otherwise */
     int64_t last_shown;
+    int skipped;               /* counted for the log: frames never handed to the screen */
+    double wait, least; int waits;   /* and how long before it was shown a frame was done, together and at least */
     int shown, uneven;         /* counted for the log, where the screen says when it showed a frame (iPhone) */
     int frames, repeated, missed;   /* counted for the log: frames done, refreshes that had no new one where the
                                      * frame before had one of its own, frames another replaced before a refresh */
@@ -103,6 +105,21 @@ void colo_display_shown(int64_t t)
     pthread_mutex_unlock(&dc.mu);
 }
 
+/* for the log: a frame was not given to the screen, which had too many waiting; one done at `done` was on at `shown` */
+void colo_display_skipped(void)
+{
+    pthread_mutex_lock(&dc.mu);
+    dc.skipped += dc.own;   /* (with no limit most are) */
+    pthread_mutex_unlock(&dc.mu);
+}
+void colo_display_waited(int64_t done, int64_t shown)
+{
+    pthread_mutex_lock(&dc.mu);
+    const double w = (double)(shown - done);
+    if (w > 0 && w < 1e8) { dc.wait += w; if (!dc.waits++ || w < dc.least) dc.least = w; }
+    pthread_mutex_unlock(&dc.mu);
+}
+
 /* whether the clock follows the screen and each frame has a refresh of its own */
 int colo_display_following(void)
 {
@@ -141,13 +158,16 @@ static int dc_count(int64_t t, int tell)
     if (t - since < every) return 0;
     since = t;
     pthread_mutex_lock(&dc.mu);
-    const int frames = dc.frames, repeated = dc.repeated, missed = dc.missed, following = dc.following, shown = dc.shown, uneven = dc.uneven;
-    const double period = dc.period;
+    const int frames = dc.frames, repeated = dc.repeated, missed = dc.missed, following = dc.following, shown = dc.shown, uneven = dc.uneven, skipped = dc.skipped, waits = dc.waits;
+    const double period = dc.period, wait = dc.wait, least = dc.least;
+    dc.skipped = dc.waits = 0; dc.wait = 0;
     dc.frames = dc.repeated = dc.missed = dc.shown = dc.uneven = 0;
     pthread_mutex_unlock(&dc.mu);
     if (!tell || !frames) return 0;
     colo_log("screen: %.2f Hz, %s; %d frames: %d late, %d left out\n", period > 0 ? 1e9 / period : 0.0,
              following ? "followed" : "not followed", frames, repeated, missed);
     if (shown) colo_log("screen: %d frames shown, %d for longer or shorter than the rest\n", shown, uneven);
+    if (skipped) colo_log("screen: %d frames never shown: too many waited\n", skipped);
+    if (waits) colo_log("screen: a frame is done %.1f ms before it shows, %.1f at least\n", wait / waits / 1e6, least / 1e6);
     return 1;
 }

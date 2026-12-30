@@ -29,6 +29,10 @@ extern "C" void colo_display_refresh(int64_t t);
 extern "C" void colo_display_frame_done(int64_t t, double want);
 extern "C" void colo_display_shown(int64_t t);
 extern "C" int colo_display_following(void);
+extern "C" void colo_display_waited(int64_t done, int64_t shown);
+extern "C" void colo_display_skipped(void);
+#include "late_present.h"
+static LatePresent s_late;
 extern "C" int colo_fps(void);
 
 // A 120 Hz screen refreshes twice for each frame of 60, though the display link asked for 60 tells of only one of the two.
@@ -360,6 +364,7 @@ bool init(const InitInfo& info) {
             applyVsync();
 #if TARGET_OS_IPHONE
             [OrreScreenClock start];
+            s_late.prepare(D.dev);
 #endif
         }
 #endif
@@ -375,6 +380,9 @@ void shutdown() {
     @autoreleasepool {
         submit();
         waitSerial(D.submitted);
+#if TARGET_OS_IPHONE
+        s_late.drain();
+#endif
         shaderShutdown();
         destroyAllObjects();
         destroyDrawObjects();
@@ -436,9 +444,39 @@ void present() {
 #else
         const int unshownMax = kUnshownMax;
 #endif
+#if TARGET_OS_IPHONE
+        static bool wasLate = false;
+        static const bool mayBeLate = !getenv("COLO_LATE_SCREEN") || envTrue("COLO_LATE_SCREEN");   // (0: testing)
+        const bool late = mayBeLate && colo_fps() >= 120 && colo_display_following() && s_late.prepare(D.dev);
+        if (wasLate && !late) s_late.drain();
+        wasLate = late;
+        if (late) {
+            if (!s_late.onDone) {
+                s_late.onDone = [](double t) { colo_display_frame_done(monotonicAt(t), 0.45); };
+                s_late.onShown = [](double done, double t) {
+                    colo_display_shown(monotonicAt(t));
+                    if (done > 0) colo_display_waited(monotonicAt(done), monotonicAt(t));
+                };
+            }
+            if (id<MTLTexture> picture = s_late.begin(D.dev, s_wantW, s_wantH, 0.05)) {
+                if (renderingActive()) endRendering();
+                endMainBlit();
+                drawToDrawable(picture, g_backbuffer, g_backbuffer->w != picture.width || g_backbuffer->h != picture.height);
+                s_late.end(mainCmd(), s_layer);
+            } else {
+                g_stats.dropped++;
+                s_droppedFrames++;
+                colo_display_skipped();
+            }
+            lastPresent = now;
+        } else
+#endif
         if (off && s_unshown.load() >= unshownMax && now - lastPresent < 0.05) {
             g_stats.dropped++;
             s_droppedFrames++;
+#if TARGET_OS_IPHONE
+            colo_display_skipped();
+#endif
         } else {
             if (renderingActive()) endRendering();
             if (s_layer.drawableSize.width != s_wantW || s_layer.drawableSize.height != s_wantH)

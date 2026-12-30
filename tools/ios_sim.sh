@@ -12,6 +12,31 @@ cd "$(dirname "$0")/.."
 export COLO_TARGET=ios COLO_SIM=1
 D=$PWD/build/sim-deps app=build/sim/OrreiOS.app out=$PWD/build/sim-out id=io.github.orre.colosseum
 rm -rf build/sim "$out" && mkdir -p "$app/Frameworks/Colosseum.framework" "$out"
+if [ "$only" = late ]; then   # late_present.h by itself, on a layer of its own (tools/late_present_test.mm)
+    mkdir -p build/sim/Late.app build/sim-out
+    xcrun --sdk iphonesimulator clang++ -std=c++17 -arch arm64 -mios-simulator-version-min=16.0 -fobjc-arc -fmodules -fcxx-modules -Wall tools/late_present_test.mm -o build/sim/Late.app/Late -framework UIKit -framework QuartzCore -framework Metal || exit 1
+    sed "s/iPhoneOS/iPhoneSimulator/; s#<string>OrreiOS</string>#<string>Late</string>#; s/io.github.orre.colosseum/io.github.orre.late/; s/OrreScene/LateScene/" ios/Info.plist > build/sim/Late.app/Info.plist
+    codesign --force --sign - build/sim/Late.app
+    phone=$(xcrun simctl list devices available | grep -E "iPhone [0-9]+ Pro \(" | tail -1 | grep -oE "[0-9A-F-]{36}")
+    xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b > /dev/null
+    xcrun simctl install "$phone" build/sim/Late.app
+    (sleep 14; xcrun simctl io "$phone" screenshot build/sim-out/late.png) &
+    xcrun simctl launch --console "$phone" io.github.orre.late | tee build/sim-out/late.txt; wait
+    grep -q "^late: ok" build/sim-out/late.txt; exit
+fi
+if [ "$only" = screens ]; then   # what a phone with two screens says of them (tools/ios_screens.m), and Apple's headers
+    sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+    grep -rnE "displayLinkWithTarget|mainScreen|UIDevicePosture|[Ff]oldable|[Hh]inge" "$sdk"/System/Library/Frameworks/{UIKit,QuartzCore}.framework/Headers | sed "s#.*/Headers/##" | cut -c1-260 | head -60
+    grep -nE -B2 -A12 "screen;|displayLink" "$sdk/System/Library/Frameworks/UIKit.framework/Headers/UIWindowScene.h" | head -60
+    xcrun simctl help 2>&1 | grep -iE "fold|posture|hinge|display|ui " ; xcrun simctl ui 2>&1 | head -40; xcrun simctl io 2>&1 | head -40
+    mkdir -p build/sim/Probe.app; xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=16.0 -fobjc-arc -fmodules -Wno-deprecated-declarations tools/ios_screens.m -o build/sim/Probe.app/Probe -framework UIKit -framework QuartzCore || exit 1
+    sed "s/iPhoneOS/iPhoneSimulator/; s#<string>OrreiOS</string>#<string>Probe</string>#; s/io.github.orre.colosseum/io.github.orre.probe/; s/OrreScene/ProbeScene/" ios/Info.plist > build/sim/Probe.app/Info.plist
+    codesign --force --sign - build/sim/Probe.app
+    phone=$(xcrun simctl list devices available | grep -F "iPhone Duo (" | tail -1 | grep -oE "[0-9A-F-]{36}")
+    xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b > /dev/null; xcrun simctl io "$phone" enumerate 2>&1 | head -80
+    xcrun simctl install "$phone" build/sim/Probe.app && xcrun simctl launch --console "$phone" io.github.orre.probe
+    exit 0
+fi
 zip=build/nodejs-mobile.zip
 [ -f $zip ] || curl -fsSL -o $zip https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-ios.zip
 echo "8c5ca3a0d1e38de7f182a5642593e82593b820efd375a14b3ecafc4bcfee620e  $zip" | shasum -a 256 -c - || exit 1

@@ -1219,5 +1219,8 @@ volkLoadInstance
 volkLoadInstanceOnly
 GXPC_GamePointer
 GXPC_GameClick
+GXPC_WarpMenuFinger
+GXPC_WarpMenuOpen
+GXPC_WarpMenuTouch
 sms_gx_window_native
 sms_gx_window_thread
