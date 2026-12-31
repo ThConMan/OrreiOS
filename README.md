@@ -29,7 +29,7 @@ To update, install the new version over the old one. Deleting the app deletes yo
 
 Extra memory (optional): if the way you sign has an Increased Memory Limit option, turn it on for OrreiOS. It gives the game more room, which helps most on iOS 27. If yours doesn't have one, it still works.
 
-The Battle Revolution and Ultra Sun models can't be made on a phone. Make them with Orre Launcher on a PC from your own discs, then import them in the launcher.
+The Battle Revolution and Ultra Sun models can't be made on a phone. Make them with Orre Launcher on a PC from your own games, then import them in the app. [How to add the 3D models](docs/MODELS.md) shows each step.
 
 ## If something breaks
 
