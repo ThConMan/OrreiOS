@@ -15,7 +15,7 @@ static void draw(id<MTLCommandBuffer> cb, id<MTLTexture> t, id<MTLBuffer> px)
     id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
     const NSUInteger w = t.width / 2, h = t.height / 2;
     for (NSUInteger i = 0; i < 4; i++)
-        [b copyFromBuffer:px sourceOffset:i * w * h * 4 sourceBytesPerRow:w * 4 sourceBytesPerImage:w * h * 4 sourceSize:MTLSizeMake(w, h, 1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(i % 2 * w, i / 2 * h, 0)];
+        [b copyFromBuffer:px sourceOffset:i * w * h * 4 sourceBytesPerRow:w * 4 sourceBytesPerImage:w * h * 4 sourceSize:MTLSizeMake(w, h, 1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(i % 2 * w, (1 - i / 2) * h, 0)];
     [b endEncoding];
 }
 static void test(CAMetalLayer* layer)
@@ -25,18 +25,21 @@ static void test(CAMetalLayer* layer)
     late.onDone = [](double t) { if (t < last) back = true; last = t; done++; };
     late.prepare(dev);
     int asked = 0, none = 0; double most = 0; const double t0 = CACurrentMediaTime();
-    static const uint32_t colour[4] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff};
+    static const uint32_t colour[4] = {0xff0000ff, 0xff00ff00, 0xffff0000, 0xffffffff};
     for (int part = 0; part < 6; part++) {
         const NSUInteger w = part % 2 ? 1200 : 900, h = part % 2 ? 2600 : 2000, n = w * h / 4;
         id<MTLBuffer> px = [dev newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
         for (NSUInteger i = 0; i < 4 * n; i++) ((uint32_t*)px.contents)[i] = colour[i / n];
+        MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead; d.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> mine = [dev newTextureWithDescriptor:d];   // (what the game draws in, traded each frame)
         for (int i = 0; i < 120; i++) @autoreleasepool {
             const double a = CACurrentMediaTime();
             id<MTLTexture> t = late.begin(dev, w, h, 0.05);
             most = MAX(most, CACurrentMediaTime() - a);
             if (!t) { none++; continue; }
             id<MTLCommandBuffer> cb = [q commandBuffer];
-            draw(cb, t, px); late.end(cb, layer); [cb commit]; asked++;
+            draw(cb, mine, px); late.end(cb, mine, layer); [cb commit]; mine = t; asked++;
         }
         if (part % 2 == 0) { late.drain(); if (done != asked) printf("late: %d of %d done after a drain\n", done.load(), asked); }
     }

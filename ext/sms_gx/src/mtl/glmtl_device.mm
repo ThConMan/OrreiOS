@@ -458,11 +458,11 @@ void present() {
                     if (done > 0) colo_display_waited(monotonicAt(done), monotonicAt(t));
                 };
             }
-            if (id<MTLTexture> picture = s_late.begin(D.dev, s_wantW, s_wantH, 0.05)) {
+            if (id<MTLTexture> picture = s_late.begin(D.dev, g_backbuffer->w, g_backbuffer->h, 0.05)) {
                 if (renderingActive()) endRendering();
                 endMainBlit();
-                drawToDrawable(picture, g_backbuffer, g_backbuffer->w != picture.width || g_backbuffer->h != picture.height);
-                s_late.end(mainCmd(), s_layer);
+                s_late.end(mainCmd(), g_backbuffer->tex, s_layer);
+                g_backbuffer->tex = picture;   // (each frame clears it first: GXPC_PresentXFB)
             } else {
                 g_stats.dropped++;
                 s_droppedFrames++;

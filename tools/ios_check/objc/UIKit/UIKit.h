@@ -19,7 +19,7 @@ typedef struct { NSUInteger location, length; } NSRange;
 static inline NSRange NSMakeRange(NSUInteger a, NSUInteger b) { return (NSRange){a, b}; }
 static inline CGPoint CGPointMake(CGFloat x, CGFloat y) { return (CGPoint){x, y}; }
 static inline CGRect CGRectMake(CGFloat x, CGFloat y, CGFloat w, CGFloat h) { return (CGRect){{x, y}, {w, h}}; }
-CGFloat CGRectGetMidX(CGRect r); CGFloat CGRectGetMidY(CGRect r);
+CGFloat CGRectGetMidX(CGRect r); CGFloat CGRectGetMidY(CGRect r); CGFloat CGRectGetMaxY(CGRect r); CGFloat CGRectGetMinY(CGRect r); BOOL CGPointEqualToPoint(CGPoint a, CGPoint b);
 extern const CGPoint CGPointZero;
 #pragma clang assume_nonnull begin
 @class NSString, NSArray<T>, NSDictionary<K, V>, NSError, NSURL, NSMethodSignature, NSData, NSNotification;
@@ -59,7 +59,8 @@ enum { NSURLErrorCancelled = -999 };
 @interface NSFileManager : NSObject @property (class, readonly) NSFileManager* defaultManager; - (BOOL)fileExistsAtPath:(NSString*)p; - (BOOL)removeItemAtURL:(NSURL*)u error:(NSError* _Nullable* _Nullable)e;
 - (BOOL)moveItemAtURL:(NSURL*)a toURL:(NSURL*)b error:(NSError* _Nullable* _Nullable)e; - (BOOL)createDirectoryAtPath:(NSString*)p withIntermediateDirectories:(BOOL)y attributes:(nullable NSDictionary*)a error:(NSError* _Nullable* _Nullable)e; @end
 typedef NSString* NSNotificationName;
-@interface NSNotification : NSObject @property (readonly, nullable) id object; @end
+@interface NSNotification : NSObject @property (readonly, nullable) id object; @property (nullable, readonly, copy) NSDictionary* userInfo; @end
+@interface NSValue : NSObject @property (readonly) CGRect CGRectValue; @end
 @interface NSNotificationCenter : NSObject @property (class, readonly) NSNotificationCenter* defaultCenter; - (void)addObserver:(id)o selector:(SEL)s name:(nullable NSNotificationName)n object:(nullable id)x; - (void)postNotificationName:(NSNotificationName)n object:(nullable id)o; @end
 enum { NSDocumentDirectory = 9, NSApplicationSupportDirectory = 14, NSUserDomainMask = 1 }; NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger d, NSUInteger m, BOOL t);
 void NSLog(NSString* f, ...) __attribute__((format(__NSString__, 1, 2))); NSString* NSStringFromClass(Class c);
@@ -84,12 +85,14 @@ typedef NSUInteger UIViewAutoresizing; enum { UIViewAutoresizingFlexibleWidth = 
 @interface UIWindowScene : UIScene @property (readonly) NSArray<UIWindow*>* windows; - (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)p errorHandler:(nullable void (^)(NSError* error))h; @end
 @interface NSSet<__covariant T> : NSObject <NSFastEnumeration> @property (readonly) NSUInteger count; @end
 @interface UIView : UIResponder @property (readonly) UIEdgeInsets safeAreaInsets; @property CGRect frame, bounds; @property CGPoint center; @property CGFloat alpha; @property (getter=isHidden) BOOL hidden; @property (getter=isOpaque) BOOL opaque; @property BOOL userInteractionEnabled; @property (nullable, copy) UIColor* backgroundColor; @property UIViewAutoresizing autoresizingMask; @property NSInteger contentMode;
-- (void)addSubview:(UIView*)v; - (void)insertSubview:(UIView*)v atIndex:(NSInteger)i; - (void)removeFromSuperview; + (void)animateWithDuration:(NSTimeInterval)t animations:(void (^)(void))a; + (void)animateWithDuration:(NSTimeInterval)t animations:(void (^)(void))a completion:(void (^ _Nullable)(BOOL finished))c; + (void)animateWithDuration:(NSTimeInterval)t delay:(NSTimeInterval)d options:(NSUInteger)o animations:(void (^)(void))a completion:(void (^ _Nullable)(BOOL finished))c; @end
+- (CGRect)convertRect:(CGRect)r fromView:(nullable UIView*)v; - (void)addSubview:(UIView*)v; - (void)insertSubview:(UIView*)v atIndex:(NSInteger)i; - (void)removeFromSuperview; + (void)animateWithDuration:(NSTimeInterval)t animations:(void (^)(void))a; + (void)animateWithDuration:(NSTimeInterval)t animations:(void (^)(void))a completion:(void (^ _Nullable)(BOOL finished))c; + (void)animateWithDuration:(NSTimeInterval)t delay:(NSTimeInterval)d options:(NSUInteger)o animations:(void (^)(void))a completion:(void (^ _Nullable)(BOOL finished))c; @end
 enum { UIViewContentModeScaleAspectFit = 1, UIActivityIndicatorViewStyleMedium = 100, NSTextAlignmentCenter = 1 };
 @interface UIImageView : UIView - (instancetype)initWithImage:(nullable UIImage*)i; @end
 @interface UILabel : UIView @property (nullable, copy) NSString* text; @property UIColor* textColor; @property UIFont* font; @property NSInteger numberOfLines, textAlignment; @end
 @interface UIActivityIndicatorView : UIView - (instancetype)initWithActivityIndicatorStyle:(NSInteger)s; @property UIColor* color; - (void)startAnimating; - (void)stopAnimating; @end
-@interface UIScrollView : UIView @property BOOL bounces; @property (getter=isScrollEnabled) BOOL scrollEnabled; @property NSInteger contentInsetAdjustmentBehavior; - (void)setContentOffset:(CGPoint)p animated:(BOOL)a; @end
+@class UIScrollView;
+@protocol UIScrollViewDelegate <NSObject> @optional - (void)scrollViewDidScroll:(UIScrollView*)v; @end
+@interface UIScrollView : UIView @property CGPoint contentOffset; @property (nullable, weak) id<UIScrollViewDelegate> delegate; @property BOOL bounces; @property (getter=isScrollEnabled) BOOL scrollEnabled; @property NSInteger contentInsetAdjustmentBehavior; - (void)setContentOffset:(CGPoint)p animated:(BOOL)a; @end
 enum { UIScrollViewContentInsetAdjustmentNever = 2 };
 @interface UIViewController : UIResponder - (void)setNeedsUpdateOfSupportedInterfaceOrientations; @property (null_resettable) UIView* view; - (void)viewDidLoad; - (void)viewDidLayoutSubviews; @property (nullable, readonly) UIViewController* presentedViewController; - (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^ _Nullable)(void))c; - (void)presentViewController:(UIViewController*)v animated:(BOOL)a completion:(void (^ _Nullable)(void))c; @end
 @interface UIScreen : NSObject @property (class, readonly) UIScreen* mainScreen; @property (readonly) CGFloat nativeScale; @property (readonly) CGRect bounds; @end
@@ -110,7 +113,7 @@ enum { UIImpactFeedbackStyleLight, UIImpactFeedbackStyleMedium };
 enum { UIAlertControllerStyleAlert = 1, UIAlertActionStyleDefault = 0, UIAlertActionStyleCancel = 1 };
 @interface UIAlertAction : NSObject + (instancetype)actionWithTitle:(nullable NSString*)t style:(NSInteger)s handler:(void (^ _Nullable)(UIAlertAction* a))h; @end
 @interface UIAlertController : UIViewController + (instancetype)alertControllerWithTitle:(nullable NSString*)t message:(nullable NSString*)m preferredStyle:(NSInteger)s; - (void)addAction:(UIAlertAction*)a; @end
-extern NSNotificationName const UIKeyboardDidHideNotification;
+extern NSNotificationName const UIKeyboardDidHideNotification, UIKeyboardWillChangeFrameNotification; extern NSString* const UIKeyboardFrameEndUserInfoKey;
 @class UIDocumentPickerViewController;
 @protocol UIDocumentPickerDelegate <NSObject> @end
 @class UTType;

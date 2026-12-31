@@ -15,5 +15,5 @@ typedef NSInteger WKNavigationResponsePolicy; enum { WKNavigationResponsePolicyC
 @interface WKNavigationResponse : NSObject @property (readonly) NSURLResponse* response; @end
 @protocol WKNavigationDelegate <NSObject> @end
 @protocol WKUIDelegate <NSObject> @end
-@interface WKWebView : UIView - (instancetype)initWithFrame:(CGRect)f configuration:(WKWebViewConfiguration*)c; @property (readonly) WKWebViewConfiguration* configuration; @property (readonly) UIScrollView* scrollView; @property (weak, nullable) id<WKNavigationDelegate> navigationDelegate; @property (weak, nullable) id<WKUIDelegate> UIDelegate; @property BOOL allowsLinkPreview, inspectable; - (nullable WKNavigation*)loadRequest:(NSURLRequest*)r; - (void)stopLoading; @end
+@interface WKWebView : UIView - (instancetype)initWithFrame:(CGRect)f configuration:(WKWebViewConfiguration*)c; @property (readonly) WKWebViewConfiguration* configuration; @property (readonly) UIScrollView* scrollView; @property (weak, nullable) id<WKNavigationDelegate> navigationDelegate; @property (weak, nullable) id<WKUIDelegate> UIDelegate; @property BOOL allowsLinkPreview, inspectable; - (nullable WKNavigation*)loadRequest:(NSURLRequest*)r; - (void)stopLoading; - (void)evaluateJavaScript:(NSString*)j completionHandler:(void (^ _Nullable)(id _Nullable answer, NSError* _Nullable error))c; @end
 #pragma clang assume_nonnull end

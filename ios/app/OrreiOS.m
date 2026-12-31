@@ -192,7 +192,7 @@ static void* run_node(void* script)
 }
 
 /* ---------------------------------------------------------------- the launcher on the screen */
-@interface Launcher : UIViewController <WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate, UIDocumentPickerDelegate>
+@interface Launcher : UIViewController <WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate, UIDocumentPickerDelegate>
 - (void)heard:(NSDictionary*)message;
 - (void)comeBack;
 - (void)goAway;
@@ -321,6 +321,7 @@ static void game_over(void)   /* the app is the launcher's from here on */
     BOOL playing;
     __weak UIWindow* game_window;
     BOOL game_awake;
+    BOOL stay;   /* a sheet stands on the keyboard: the web view is not to move */
     void (^picked)(id _Nullable, NSString* _Nullable);
 }
 
@@ -349,6 +350,7 @@ static void game_over(void)   /* the app is the launcher's from here on */
     for (UIView* view in @[mark, spinner, note]) [self.view addSubview:view];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(nodeEnded:) name:@"OrreNodeEnded" object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillChangeFrameNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardGone) name:UIKeyboardDidHideNotification object:nil];
 }
 
@@ -366,6 +368,7 @@ static void game_over(void)   /* the app is the launcher's from here on */
     web.backgroundColor = plum;
     web.allowsLinkPreview = NO;
     web.alpha = 0;
+    web.scrollView.delegate = self;
     web.scrollView.bounces = NO;
     web.scrollView.scrollEnabled = NO;   /* its pages scroll their own parts */
     web.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -384,7 +387,29 @@ static void game_over(void)   /* the app is the launcher's from here on */
 }
 
 /* (a web view moves its page up for the keyboard, and with scrolling off would leave it there) */
-- (void)keyboardGone { [web.scrollView setContentOffset:CGPointZero animated:YES]; }
+- (void)keyboardGone { stay = NO; [web.scrollView setContentOffset:CGPointZero animated:YES]; }
+
+/* The page hears how much of it the keyboard covers. With a sheet open (a report) it makes room itself and scrolls there,
+ * so the web view must not move the page as well (page.js, orreKeyboard) */
+- (void)keyboardMoves:(NSNotification*)moved
+{
+    if (!web) return;
+    const CGRect all = self.view.bounds, keys = [self.view convertRect:[moved.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
+    /* (an iPad's small keyboard floats, and covers nothing for good) */
+    const CGFloat covered = CGRectGetMaxY(keys) + 1 < CGRectGetMaxY(all) ? 0 : MAX(0, CGRectGetMaxY(all) - CGRectGetMinY(keys));
+    if (covered <= 0) stay = NO;
+    NSString* tell = [NSString stringWithFormat:@"window.orreKeyboard ? window.orreKeyboard(%.1f, %.1f) : false", covered, all.size.height];
+    WKWebView* told = web;
+    [web evaluateJavaScript:tell completionHandler:^(id sheet, NSError* error) {
+        if (told != self->web || covered <= 0) return;
+        self->stay = [sheet isKindOfClass:NSNumber.class] && [sheet boolValue];
+        if (self->stay) [told.scrollView setContentOffset:CGPointZero animated:NO];
+    }];
+}
+- (void)scrollViewDidScroll:(UIScrollView*)view
+{
+    if (stay && !CGPointEqualToPoint(view.contentOffset, CGPointZero)) [view setContentOffset:CGPointZero animated:NO];
+}
 
 - (void)trouble:(NSString*)text
 {

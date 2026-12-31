@@ -2,6 +2,7 @@
 // once it is done, for the copy alone. Taken before, a drawable is held while the GPU draws, then until the screen takes
 // it, then while it is on the glass: on a foldable's large screen that is longer than three of them last at 120 fps
 // (tools/latch_test.c), and every few frames one has none.
+// The picture is the one the frame was drawn in, traded for a free one, not a copy of it: a foldable's has 5.7 million pixels.
 #pragma once
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -15,14 +16,15 @@ public:
 
     // before the first frame, as making the copy's shader takes a moment
     bool prepare(id<MTLDevice> dev) { return m_queue || setUp(dev); }
-    // The picture for the next frame, or nil: both still wait for the screen after `patience` seconds
+    // A free picture, to draw the next frame in once end() has this one's; or nil: both still wait for the screen after
+    // `patience` seconds
     id<MTLTexture> begin(id<MTLDevice> dev, NSUInteger w, NSUInteger h, double patience) {
         if (!prepare(dev)) return nil;
         if (dispatch_semaphore_wait(m_free, dispatch_time(DISPATCH_TIME_NOW, int64_t(patience * NSEC_PER_SEC)))) return nil;
         m_at ^= 1;
         id<MTLTexture> t = m_picture[m_at];
         if (!t || t.width != w || t.height != h) {
-            MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+            MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
             d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
             d.storageMode = MTLStorageModePrivate;
             t = m_picture[m_at] = [dev newTextureWithDescriptor:d];
@@ -30,9 +32,10 @@ public:
         if (!t) dispatch_semaphore_signal(m_free);
         return t;
     }
-    // `drawing`, not committed yet, draws the picture begin() gave: shown on `layer` once it is done
-    void end(id<MTLCommandBuffer> drawing, CAMetalLayer* layer) {
-        id<MTLTexture> picture = m_picture[m_at];
+    // `drawing`, not committed yet, draws `picture`, whose first row is the bottom one (GL's): shown on `layer` once it is
+    // done. It is kept here in the place of the one begin() gave, which is the caller's now
+    void end(id<MTLCommandBuffer> drawing, id<MTLTexture> picture, CAMetalLayer* layer) {
+        m_picture[m_at] = picture;
         [drawing addCompletedHandler:^(id<MTLCommandBuffer>) {
             dispatch_async(m_queue, ^{ @autoreleasepool { show(picture, layer); } });
         }];
@@ -61,8 +64,8 @@ private:
         NSString* code = @"#include <metal_stdlib>\n"
                           "using namespace metal;\n"
                           "struct V { float4 at [[position]]; float2 uv; };\n"
-                          "vertex V v(uint i [[vertex_id]]) { float2 p(float(i & 1) * 2, float(i >> 1) * 2); return {float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1), p}; }\n"
-                          "fragment float4 f(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear); return t.sample(s, in.uv); }\n";
+                          "vertex V v(uint i [[vertex_id]]) { float2 p(float(i & 1) * 2, float(i >> 1) * 2); return {float4(p.x * 2 - 1, p.y * 2 - 1, 0, 1), p}; }\n"
+                          "fragment float4 f(V in [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear); return float4(t.sample(s, in.uv).rgb, 1); }\n";
         NSError* error = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:code options:nil error:&error];
         MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
